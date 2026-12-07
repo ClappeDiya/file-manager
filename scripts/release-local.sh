@@ -244,20 +244,37 @@ need python3
 if [[ -f .env.local ]]; then
   # shellcheck disable=SC1091
   set -a && source .env.local && set +a
-elif [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+elif [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
   echo "  MISSING: .env.local — copy from .env.example and fill in"
   missing=$((missing+1))
 fi
 
-if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-  echo "  MISSING: TAURI_SIGNING_PRIVATE_KEY in .env.local (updater signatures and SHA256SUMS.minisig)"
+if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
+  echo "  MISSING: TAURI_SIGNING_PRIVATE_KEY or TAURI_SIGNING_PRIVATE_KEY_PATH (updater signatures and SHA256SUMS.minisig)"
   missing=$((missing+1))
 fi
-if printf '%s\n' "${TARGETS[@]}" | grep -q apple && [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
-  echo "  MISSING: APPLE_SIGNING_IDENTITY in .env.local (macOS signing will fail)"
+if [[ -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" && ! -r "$TAURI_SIGNING_PRIVATE_KEY_PATH" ]]; then
+  echo "  MISSING: readable updater private key file"
+  missing=$((missing+1))
+fi
+if printf '%s\n' "${TARGETS[@]}" | grep -q apple && [[ "$PUBLISH" == true ]]; then
+  if [[ -z "${APPLE_SIGNING_IDENTITY:-}" || "$APPLE_SIGNING_IDENTITY" == - ]]; then
+    echo "  MISSING: Developer ID signing identity (APPLE_SIGNING_IDENTITY)"
+    missing=$((missing+1))
+  fi
+  if [[ -z "${APPLE_ID:-}" || -z "${APPLE_PASSWORD:-}" || -z "${APPLE_TEAM_ID:-}" ]]; then
+    if [[ -z "${APPLE_API_ISSUER:-}" || -z "${APPLE_API_KEY:-}" || ! -r "${APPLE_API_KEY_PATH:-}" ]]; then
+      echo "  MISSING: Apple notarization credentials (Apple ID or App Store Connect API)"
+      missing=$((missing+1))
+    fi
+  fi
 fi
 if printf '%s\n' "${TARGETS[@]}" | grep -q windows; then
   echo "  Windows: $(windows_signing_summary)"
+  if [[ "$PUBLISH" == true && -z "$(windows_sign_command)" ]]; then
+    echo "  MISSING: usable Authenticode signing configuration"
+    missing=$((missing+1))
+  fi
 fi
 if [[ -n "$GPG_KEY" ]] && ! have gpg; then
   echo "  MISSING: gpg (for --gpg-key)"
@@ -295,6 +312,34 @@ fi
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
   echo "==> Nothing this host can build (see --print-plan)."
   exit 1
+fi
+
+STAGE_OUTPUT="release-artifacts/v$VERSION"
+TAG="v$VERSION"
+if [[ "$DRY_RUN" != true ]]; then
+  scripts/check-version-sync.sh
+  manifest_version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+  if [[ "$VERSION" != "$manifest_version" ]]; then
+    echo "==> Requested version $VERSION differs from application version $manifest_version." >&2
+    exit 1
+  fi
+  if [[ -e "$STAGE_OUTPUT" || -L "$STAGE_OUTPUT" ]]; then
+    echo "==> Stage already exists: $STAGE_OUTPUT. Verify it or move it aside before rebuilding." >&2
+    exit 1
+  fi
+  if [[ "$PUBLISH" == true && -n "$(git status --porcelain)" ]]; then
+    echo "==> Commit the release source before publishing." >&2
+    exit 1
+  fi
+  if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" && -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
+    export TAURI_SIGNING_PRIVATE_KEY="$(cat "$TAURI_SIGNING_PRIVATE_KEY_PATH")"
+    unset TAURI_SIGNING_PRIVATE_KEY_PATH
+  fi
+
+  mkdir -p release-artifacts
+  stage_temp="$(mktemp -d "release-artifacts/.v${VERSION}.XXXXXXXX")"
+  build_marker="$(mktemp)"
+  trap 'rm -rf -- "$stage_temp"; rm -f -- "$build_marker"' EXIT
 fi
 
 run() {
@@ -415,7 +460,8 @@ if [[ "$DRY_RUN" == true ]]; then
   if [[ "$PUBLISH" == true ]]; then
     run git tag "v${VERSION}" -a -m "FileManager ${VERSION}"
     run git push origin "v${VERSION}"
-    echo "+ gh release create v${VERSION} --title 'FileManager ${VERSION}' --notes 'See CHANGELOG.md'$([[ "$PRERELEASE" == true ]] && echo " --prerelease") $STAGE/*"
+    echo "+ gh release create v${VERSION} --draft --verify-tag --title 'FileManager ${VERSION}' --notes 'See CHANGELOG.md'$([[ "$PRERELEASE" == true ]] && echo " --prerelease") $STAGE/*"
+    run gh release edit "v${VERSION}" --draft=false
   fi
   exit 0
 fi
@@ -423,20 +469,22 @@ fi
 # ---------------------------------------------------------------------------
 # Stage + rename to literal names
 # ---------------------------------------------------------------------------
-STAGE="release-artifacts/v${VERSION}"
-rm -rf "$STAGE" && mkdir -p "$STAGE"
-echo "==> Staging literal-name copies in $STAGE..."
+STAGE="$stage_temp"
+echo "==> Staging literal-name copies for $STAGE_OUTPUT..."
 
 # Echo "<arch>|<ext>" for a recognised Tauri bundle filename; empty otherwise.
 # Order matters — more-specific patterns must precede generic ones.
 literal_suffix() {
   local base; base="$(basename "$1")"
+  local mac_arch=universal
+  case "$2" in
+    aarch64-apple-darwin) mac_arch=mac-arm64 ;;
+    x86_64-apple-darwin) mac_arch=mac-x64 ;;
+  esac
   case "$base" in
-    *_universal.dmg)             echo "universal|dmg" ;;
-    *_universal.app.tar.gz)      echo "universal|app.tar.gz" ;;
-    *_universal.app.tar.gz.sig)  echo "universal|app.tar.gz.sig" ;;
-    *.app.tar.gz)                echo "universal|app.tar.gz" ;;
-    *.app.tar.gz.sig)            echo "universal|app.tar.gz.sig" ;;
+    *.dmg)                       echo "$mac_arch|dmg" ;;
+    *.app.tar.gz)                echo "$mac_arch|app.tar.gz" ;;
+    *.app.tar.gz.sig)            echo "$mac_arch|app.tar.gz.sig" ;;
     *_aarch64.AppImage)          echo "arm64|AppImage" ;;
     *_aarch64.AppImage.sig)      echo "arm64|AppImage.sig" ;;
     *_amd64.AppImage)            echo "amd64|AppImage" ;;
@@ -455,6 +503,7 @@ literal_suffix() {
     *_x64_*.msi.sig)             echo "x64|msi.sig" ;;
     *_x64_*.msi)                 echo "x64|msi" ;;
     *.msi)                       echo "x64|msi" ;;
+    *.msi.sig)                   echo "x64|msi.sig" ;;
   esac
 }
 
@@ -465,14 +514,14 @@ for target in "${TARGETS[@]}"; do
     continue
   fi
   while IFS= read -r -d '' f; do
-    pair="$(literal_suffix "$f")"
+    pair="$(literal_suffix "$f" "$target")"
     [[ -n "$pair" ]] || continue
     arch="${pair%%|*}"
     ext="${pair##*|}"
     cp -p "$f" "$STAGE/FileManager-${VERSION}-${arch}.${ext}"
     cp -p "$f" "$STAGE/FileManager-latest-${arch}.${ext}"
     echo "  + $(basename "$f") → ${arch}.${ext}"
-  done < <(find "$bundle_dir" -type f \
+  done < <(find "$bundle_dir" -type f -newer "$build_marker" \
               \( -name "*.dmg" -o -name "*.app.tar.gz" -o -name "*.app.tar.gz.sig" \
               -o -name "*.AppImage" -o -name "*.AppImage.sig" \
               -o -name "*.deb" -o -name "*.rpm" \
@@ -522,62 +571,27 @@ fi
 # ---------------------------------------------------------------------------
 # Generate Tauri updater manifest (latest.json)
 # ---------------------------------------------------------------------------
-PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-python3 - "$STAGE" "$VERSION" "$PUB_DATE" <<'PY' > "$STAGE/latest.json"
-import json, os, sys
-stage, version, pub_date = sys.argv[1], sys.argv[2], sys.argv[3]
-def sig(name):
-    p = os.path.join(stage, name)
-    return open(p).read() if os.path.exists(p) else None
-
-base = "https://github.com/ClappeDiya/file-manager/releases/latest/download"
-platforms = {}
-
-mac = sig("FileManager-latest-universal.app.tar.gz.sig")
-if mac:
-    entry = {"signature": mac, "url": f"{base}/FileManager-latest-universal.app.tar.gz"}
-    platforms["darwin-aarch64"] = entry
-    platforms["darwin-x86_64"]  = entry
-
-linux = sig("FileManager-latest-amd64.AppImage.sig")
-if linux:
-    platforms["linux-x86_64"] = {
-        "signature": linux,
-        "url": f"{base}/FileManager-latest-amd64.AppImage",
-    }
-
-linux_arm = sig("FileManager-latest-arm64.AppImage.sig")
-if linux_arm:
-    platforms["linux-aarch64"] = {
-        "signature": linux_arm,
-        "url": f"{base}/FileManager-latest-arm64.AppImage",
-    }
-
-# Tauri 2 updates Windows from the installer itself (.exe.sig); older
-# bundles shipped a .nsis.zip.
-win = sig("FileManager-latest-x64-setup.exe.sig")
-win_url = f"{base}/FileManager-latest-x64-setup.exe"
-if not win:
-    win = sig("FileManager-latest-x64-setup.nsis.zip.sig")
-    win_url = f"{base}/FileManager-latest-x64-setup.nsis.zip"
-if win:
-    platforms["windows-x86_64"] = {"signature": win, "url": win_url}
-
-print(json.dumps({
-    "version": version,
-    "notes": f"See https://github.com/ClappeDiya/file-manager/releases/tag/v{version}",
-    "pub_date": pub_date,
-    "platforms": platforms,
-}, indent=2))
-PY
-plat_summary="$(python3 -c "import json,sys; print(','.join(sorted(json.load(open(sys.argv[1]))['platforms'].keys())) or 'none')" "$STAGE/latest.json")"
-echo "  + latest.json (platforms: $plat_summary)"
+manifest_args=()
+for target in "${TARGETS[@]}"; do manifest_args+=(--target "$target"); done
+python3 scripts/release-updater-manifest.py --dir "$STAGE" --version "$VERSION" "${manifest_args[@]}"
 
 # ---------------------------------------------------------------------------
 # SHA256SUMS + signatures (verified before anything is uploaded)
 # ---------------------------------------------------------------------------
 echo "==> Checksums and signatures"
 scripts/release-checksums.sh --dir "$STAGE" ${GPG_KEY:+--gpg-key "$GPG_KEY"}
+
+python3 - "$STAGE" "$STAGE_OUTPUT" <<'PYTHON'
+import os
+from pathlib import Path
+import sys
+
+staged, destination = map(Path, sys.argv[1:])
+if destination.exists() or destination.is_symlink():
+    sys.exit(f"Stage appeared during the build: {destination}")
+os.rename(staged, destination)
+PYTHON
+STAGE="$STAGE_OUTPUT"
 
 artifacts=()
 while IFS= read -r -d '' f; do
@@ -592,16 +606,23 @@ fi
 # ---------------------------------------------------------------------------
 # Publish to GitHub Releases
 # ---------------------------------------------------------------------------
-TAG="v${VERSION}"
-echo "==> Creating GitHub release $TAG with ${#artifacts[@]} asset(s)..."
+echo "==> Uploading ${#artifacts[@]} asset(s) to draft release $TAG..."
 
-flags=(--title "FileManager $VERSION" --notes "See CHANGELOG.md")
+flags=(--draft --verify-tag --title "FileManager $VERSION" --notes "See CHANGELOG.md")
 [[ "$PRERELEASE" == true ]] && flags+=(--prerelease)
 
-git tag "$TAG" -a -m "FileManager $VERSION" || echo "  (tag already exists)"
-git push origin "$TAG"
+if git show-ref --verify --quiet "refs/tags/$TAG"; then
+  if [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+    echo "==> $TAG already points to a different commit." >&2
+    exit 1
+  fi
+else
+  git tag "$TAG" -a -m "FileManager $VERSION"
+fi
+git push origin "refs/tags/$TAG"
 
 gh release create "$TAG" "${flags[@]}" "${artifacts[@]}"
+gh release edit "$TAG" --draft=false
 
 echo "==> Release published: https://github.com/ClappeDiya/file-manager/releases/tag/$TAG"
 echo ""

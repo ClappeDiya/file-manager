@@ -7,6 +7,7 @@ import { DocMarkdown } from '@/components/doc-markdown';
 import { DocsSearch } from '@/components/docs-search';
 
 type Params = { slug: string };
+export const dynamicParams = false;
 
 export async function generateStaticParams(): Promise<Params[]> {
   const docs = await listDocs();

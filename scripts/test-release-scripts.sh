@@ -89,6 +89,12 @@ expect_contains "dry run commands" "$out" "+ pnpm tauri build --target x86_64-un
 if [[ ! -d release-artifacts/v9.8.7 ]]; then ok "dry run stages nothing"; else bad "dry run created release-artifacts/v9.8.7"; rm -rf release-artifacts/v9.8.7; fi
 out="$(UFOP_RELEASE_HOST_OS=windows TAURI_SIGNING_PRIVATE_KEY=x WINDOWS_SIGN_CERT_THUMBPRINT=AB scripts/release-local.sh --version 9.8.7 --dry-run --no-publish 2>&1)"
 expect_contains "windows dry run signs via signCommand" "$out" "signCommand" "sign.ps1 target/release-cli/x86_64-pc-windows-msvc/ufop.exe" "generate-manifest.sh --version 9.8.7"
+out="$(UFOP_RELEASE_HOST_OS=linux UFOP_RELEASE_HOST_ARCH=x86_64 TAURI_SIGNING_PRIVATE_KEY=x scripts/release-local.sh --version 9.8.7 --no-publish 2>&1)"
+if [[ $? -ne 0 && "$out" == *'Requested version 9.8.7 differs from application version'* ]]; then
+  ok "real builds reject a mismatched release version before compiling"
+else
+  bad "release version mismatch: $out"
+fi
 
 echo "==> docker-build.sh --dry-run"
 out="$(scripts/docker-build.sh --dry-run --push --tag edge 2>&1)"
@@ -179,11 +185,71 @@ if openssl list -digest-algorithms 2>/dev/null | grep -i blake2b512 >/dev/null; 
   printf 'one' > "$T/rel/FileManager-9.8.7-amd64.deb"
   echo "0000000000000000000000000000000000000000000000000000000000000000  extra" >> "$T/rel/SHA256SUMS"
   if PATH="$VERIFY_PATH" scripts/verify-release.sh --dir "$T/rel" --pubkey-file "$T/key/minisign.pub" --quiet --no-gpg 2>/dev/null; then bad "an edited SHA256SUMS is rejected"; else ok "an edited SHA256SUMS is rejected"; fi
+  if (cd "$T" && env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PATH -u MINISIGN_SECRET_KEY_FILE "$ROOT/scripts/release-checksums.sh" --dir rel --openssl-key key >/dev/null); then
+    ok "checksums verify when the staging folder and key paths are relative"
+  else
+    bad "checksum verification with relative paths"
+  fi
 else
   echo "  skip OpenSSL 3 with BLAKE2b-512 is not available"
 fi
 out="$(scripts/release-checksums.sh --dir "$T" --dry-run --gpg-key K)"
 expect_contains "release-checksums plan" "$out" "SHA256SUMS over every file" "SHA256SUMS.asc with gpg key K"
+
+echo "==> Tauri updater manifest"
+mkdir -p "$T/updater"
+installer="$T/updater/FileManager-9.8.7-amd64.AppImage"
+printf 'Standalone updater test fixture' > "$installer"
+if pnpm exec tauri signer generate --ci --password '' --write-keys "$T/updater.key" >/dev/null &&
+  env -u TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PATH="$T/updater.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
+    pnpm exec tauri signer sign --app-version 9.8.7 "$installer" >/dev/null; then
+  manifest_args=(--dir "$T/updater" --version 9.8.7 --pubkey-file "$T/updater.key.pub")
+  if python3 scripts/release-updater-manifest.py "${manifest_args[@]}" --target x86_64-unknown-linux-gnu >/dev/null; then
+    expect_contains "only a verified version-pinned artifact enters the updater manifest" \
+      "$(cat "$T/updater/latest.json")" '"linux-x86_64"' 'releases/download/v9.8.7/FileManager-9.8.7-amd64.AppImage'
+  else
+    bad "signed manifest generation"
+  fi
+  if (cd "$T" && env -u TAURI_SIGNING_PRIVATE_KEY -u MINISIGN_SECRET_KEY_FILE \
+    TAURI_SIGNING_PRIVATE_KEY_PATH=updater.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
+    "$ROOT/scripts/release-checksums.sh" --dir updater --pubkey "$(cat updater.key.pub)" >/dev/null); then
+    ok "Tauri checksum signing reads the key path from the environment"
+  else
+    bad "Tauri checksum signing with a relative key path"
+  fi
+  if python3 scripts/release-updater-manifest.py "${manifest_args[@]}" --target aarch64-unknown-linux-gnu >/dev/null 2>&1; then
+    bad "manifest allowed an unstaged requested target"
+  else
+    ok "manifest rejects an unstaged requested target"
+  fi
+  for installer_suffix in x64-setup.exe x64.msi; do
+    win_fixture="$T/updater/FileManager-9.8.7-$installer_suffix"
+    printf '%s fixture' "$installer_suffix" > "$win_fixture"
+    env -u TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PATH="$T/updater.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
+      pnpm exec tauri signer sign --app-version 9.8.7 "$win_fixture" >/dev/null || bad "fixture signing: $installer_suffix"
+  done
+  if python3 scripts/release-updater-manifest.py "${manifest_args[@]}" --target x86_64-pc-windows-msvc >/dev/null; then
+    expect_contains "manifest preserves each Windows installer type" "$(cat "$T/updater/latest.json")" \
+      '"windows-x86_64-nsis"' '"windows-x86_64-msi"' 'FileManager-9.8.7-x64.msi' 'FileManager-9.8.7-x64-setup.exe'
+  else
+    bad "Windows signed manifest generation"
+  fi
+  cp "$installer" "$T/updater/FileManager-9.8.8-amd64.AppImage"
+  cp "$installer.sig" "$T/updater/FileManager-9.8.8-amd64.AppImage.sig"
+  if python3 scripts/release-updater-manifest.py --dir "$T/updater" --version 9.8.8 --pubkey-file "$T/updater.key.pub" > "$T/mismatch.log" 2>&1; then
+    bad "manifest allowed an artifact signed for a different version"
+  else
+    expect_contains "manifest rejects an artifact signed for a different version" "$(cat "$T/mismatch.log")" 'does not bind the release version 9.8.8'
+  fi
+  printf 'changed' >> "$installer"
+  if python3 scripts/release-updater-manifest.py "${manifest_args[@]}" >/dev/null 2>&1; then
+    bad "manifest accepted a changed installer"
+  else
+    ok "manifest rejects a changed installer"
+  fi
+else
+  bad "Tauri updater fixture signing"
+fi
 
 echo "==> $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

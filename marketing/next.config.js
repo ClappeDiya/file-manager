@@ -1,6 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  // The docs and changelog ship as rendered pages, so the Markdown sources
+  // and unpublished repository docs do not belong in the runtime image.
+  outputFileTracingExcludes: {
+    '/*': ['../docs/**/*', '../CHANGELOG.md'],
+    'next-server': ['../docs/**/*', '../CHANGELOG.md'],
+  },
   transpilePackages: ['@ufop/design-tokens', '@ufop/ui-components'],
   serverExternalPackages: [],
   async headers() {

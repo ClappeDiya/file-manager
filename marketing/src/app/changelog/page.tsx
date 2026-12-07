@@ -15,7 +15,7 @@ async function loadChangelog(): Promise<string> {
   ];
   for (const candidate of candidates) {
     try {
-      return await fs.readFile(candidate, 'utf8');
+      return await fs.readFile(/* turbopackIgnore: true */ candidate, 'utf8');
     } catch {
       continue;
     }

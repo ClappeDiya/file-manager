@@ -8,7 +8,7 @@
 # Usage:
 #   ./verify-release.sh [--dir DIR] [--pubkey KEY | --pubkey-file FILE]
 #                       [--sums SHA256SUMS] [--sig SHA256SUMS.minisig]
-#                       [--require-all] [--no-gpg] [--quiet]
+#                       [--require-all] [--signature-only] [--no-gpg] [--quiet]
 #
 #   --dir DIR          folder with the downloads and SHA256SUMS (default: .)
 #   --pubkey KEY       minisign public key (the `RW…` line, a whole
@@ -17,6 +17,7 @@
 #                      plugins.updater.pubkey).
 #   --require-all      fail when a listed file was not downloaded (default:
 #                      check only the files that are present)
+#   --signature-only   verify the signature of --sums without parsing it as a checksum list
 #   --no-gpg           skip SHA256SUMS.asc even when it exists
 #
 # The signature is checked with the first tool found: `minisign`, then
@@ -34,6 +35,7 @@ PUBKEY=""
 SUMS=""
 SIG=""
 REQUIRE_ALL=false
+SIGNATURE_ONLY=false
 USE_GPG=true
 QUIET=false
 
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --sums) SUMS="$2"; shift 2 ;;
     --sig) SIG="$2"; shift 2 ;;
     --require-all) REQUIRE_ALL=true; shift ;;
+    --signature-only) SIGNATURE_ONLY=true; shift ;;
     --no-gpg) USE_GPG=false; shift ;;
     --quiet) QUIET=true; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -144,6 +147,8 @@ else
   echo "verify-release: install minisign (https://jedisct1.github.io/minisign/), the ufop CLI, or OpenSSL 3 to verify" >&2
   exit 2
 fi
+
+if [[ "$SIGNATURE_ONLY" == true ]]; then exit 0; fi
 
 ASC="$SUMS.asc"
 if [[ "$USE_GPG" == true && -f "$ASC" ]]; then

@@ -8,6 +8,8 @@ import path from 'node:path';
 // should NOT be on the public site; we use an allow-list rather than auto-
 // publishing everything to keep that boundary explicit.
 
+// All allowed slugs and the search index are generated at build time. Keep
+// the source directory out of the standalone runtime file trace.
 const DOCS_ROOT_CANDIDATES = [
   path.join(process.cwd(), '..', 'docs'),
   path.join(process.cwd(), 'docs'),
@@ -72,7 +74,7 @@ export function resolveDocHref(href: string): string {
 async function findDocsRoot(): Promise<string | null> {
   for (const candidate of DOCS_ROOT_CANDIDATES) {
     try {
-      const stat = await fs.stat(candidate);
+      const stat = await fs.stat(/* turbopackIgnore: true */ candidate);
       if (stat.isDirectory()) return candidate;
     } catch {
       continue;
@@ -99,7 +101,7 @@ export async function loadDoc(slug: string): Promise<{ entry: DocEntry; content:
   if (!root) return null;
 
   try {
-    const content = await fs.readFile(path.join(root, entry.filename), 'utf8');
+    const content = await fs.readFile(path.join(/* turbopackIgnore: true */ root, entry.filename), 'utf8');
     return { entry, content };
   } catch {
     return null;
