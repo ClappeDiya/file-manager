@@ -75,7 +75,7 @@ const bytes = (m: Map<CborValue, CborValue>, k: number) => {
 export function coseToPem(cose: Map<CborValue, CborValue>): { pem: string; alg: number } {
   const kty = cose.get(1);
   const alg = Number(cose.get(3));
-  let jwk: crypto.JsonWebKey;
+  let jwk: crypto.JsonWebKeyInput['key'];
   if (kty === 2 && alg === ALGS.ES256) {
     if (cose.get(-1) !== 1) throw new WebAuthnError('Only P-256 EC keys are supported');
     jwk = { kty: 'EC', crv: 'P-256', x: bytes(cose, -2), y: bytes(cose, -3) };

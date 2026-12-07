@@ -72,4 +72,4 @@ See `CLAUDE.md` § Commands for the full list. Short reference:
 - Desktop UI: `pnpm dev`, `pnpm tauri:dev`, `pnpm lint`, `pnpm test`, `pnpm build`
 - Rust core: `cd src-tauri && cargo check && cargo test --lib`
 - Admin console: `pnpm admin:dev`
-- Package manager: pnpm 10.27.0 (workspaces: root, `packages/*`, `admin/`)
+- Package manager: pnpm 12.26.0 (workspaces: root, `packages/*`, `admin/`)

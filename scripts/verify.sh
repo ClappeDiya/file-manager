@@ -314,7 +314,7 @@ run_stage "core"         "cd crates/ufop-core && cargo clippy --all-targets --al
 run_stage "cli"          "cd cli && cargo clippy --all-targets --all-features -- -D warnings && cargo test"
 run_stage "cargo-test"   "cd src-tauri && cargo test --features tauri/custom-protocol -- --test-threads=1"
 run_stage "win-check"    "bash scripts/check-windows-build.sh"
-run_stage "build"        "pnpm build"
+run_stage "build"        "pnpm build --manifest && node scripts/check-web-bundle.mjs"
 run_stage "admin-build"  "pnpm --dir admin build"
 run_stage "marketing-build" "pnpm --dir marketing build"
 

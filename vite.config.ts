@@ -20,6 +20,8 @@ export default defineConfig(async () => ({
       ),
     },
   },
+  // Keep the browser targets used by the desktop webview before the Vite upgrade.
+  build: { target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"] },
   clearScreen: false,
   server: {
     port: 1420,

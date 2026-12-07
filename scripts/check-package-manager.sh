@@ -4,7 +4,7 @@
 # `packageManager` field.
 #
 # Why this exists:
-#   This is a pnpm 10 workspace (root + admin + marketing + packages/*).
+#   This is a pnpm workspace (root + admin + marketing + packages/*).
 #   If a contributor (or AI) runs `npm install` or `yarn` by mistake, it
 #   generates `package-lock.json` / `yarn.lock` alongside `pnpm-lock.yaml`.
 #   pnpm still works, but the two managers compute SLIGHTLY DIFFERENT

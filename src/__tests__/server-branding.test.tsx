@@ -61,8 +61,12 @@ describe("server web UI", () => {
     render(<ServerApp />);
     expect(await screen.findByTestId("server-product-name")).toHaveTextContent("ACME Backup");
     expect(screen.getByTestId("server-brand-logo")).toHaveAttribute("src", "/branding/logo?v=1");
-    expect(screen.getByRole("button", { name: /sign in/i })).toHaveStyle({ backgroundColor: "var(--ufop-accent)" });
-    await waitFor(() => expect(document.title).toBe("[ACME] Sign in · ACME Backup"));
+    const signIn = screen.getByRole("button", { name: /sign in/i });
+    expect(signIn.style.getPropertyValue("background-color")).toBe("var(--ufop-accent)");
+    await waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue("--ufop-accent")).toBe("#1e66f5");
+      expect(document.title).toBe("[ACME] Sign in · ACME Backup");
+    });
   });
 
   it("uses the injected values before the API answers and the default without branding", async () => {

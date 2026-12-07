@@ -117,7 +117,7 @@ pub async fn open_new_window(path: Option<String>, app: tauri::AppHandle) -> Res
     }
     // Portable mode: the same web data store as the main window (shared settings).
     if let Some(id) = crate::paths::webview_store_identifier(crate::paths::dirs()) {
-        builder = builder.data_store_identifier(id);
+        builder = builder.profile_identifier(id);
     }
     builder.build().map_err(|e| AppError::state(format!("Could not open a new window: {e}"), "Close a window and try again."))?;
     Ok(label)

@@ -632,7 +632,7 @@ pub fn run() {
                     // identifier, so it is set on the builder.
                     let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
                     if let Some(id) = paths::webview_store_identifier(paths::dirs()) {
-                        window = window.data_store_identifier(id);
+                        window = window.profile_identifier(id);
                     }
                     window.build()?;
                 }

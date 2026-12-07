@@ -62,22 +62,23 @@ services:
       - dokploy-network
 
   releases-proxy:
-    # Tiny Caddy that 302-redirects every request to the matching path on
+    # NGINX 302-redirects asset requests to the matching path on
     # GitHub Releases. Tauri's updater hits releases.filemanager.clappe.com
     # for latest.json and platform binaries — it follows the redirect to
     # github.com/ClappeDiya/file-manager/releases/latest/download/<path>.
-    image: caddy:2.8-alpine
+    # This Wolfi variant includes wget for the in-container HTTP health check.
+    image: cgr.dev/chainguard/nginx:latest-dev@sha256:cbf9ad5bd214f3e73887c40bfeb43d932fc2d76add1c2d4efdd9a2ef9b2c579f
     container_name: filemanager-releases-proxy
     restart: unless-stopped
     mem_limit: 64m
     mem_reservation: 16m
     cpus: 0.25
     volumes:
-      - ./releases-proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./releases-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
     expose:
       - "8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

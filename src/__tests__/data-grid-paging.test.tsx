@@ -80,12 +80,11 @@ describe("DataGrid paging and sorting", () => {
     fireEvent.change(screen.getByTestId("grid-page-size"), { target: { value: "25" } });
     expect(bodyRows()).toHaveLength(25);
     // jsdom has no layout: give the scroll area a height so the virtualizer has a window.
-    const h = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 448 });
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(448);
     try {
       fireEvent.change(screen.getByTestId("grid-page-size"), { target: { value: "all" } });
     } finally {
-      if (h) Object.defineProperty(HTMLElement.prototype, "offsetHeight", h);
+      height.mockRestore();
     }
     expect(screen.getByTestId("grid-range")).toHaveTextContent("1–120 of 120");
     expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();

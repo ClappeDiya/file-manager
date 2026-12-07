@@ -48,7 +48,9 @@ export function LogViewer({ onClose, listHeight = 420, tailMs = TAIL_MS }: { onC
   // Later answers win: a slow older request must not overwrite a newer one.
   const generation = useRef(0);
   const recordsRef = useRef<LogRecord[]>([]);
-  recordsRef.current = records;
+  useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
 
   // Typing in the text box queries once it pauses.
   useEffect(() => {

@@ -3,13 +3,15 @@ packages:
   - "admin"
   - "marketing"
 
-# Security overrides for transitive dependencies we can't bump directly.
-# next@15 pins postcss 8.4.31 exactly (GHSA-qx2v-qp2m-jg93 and friends,
-# fixed in 8.5.10); 8.5 is a drop-in for Next's internal CSS pipeline.
+shamefullyHoist: true
+strictPeerDependencies: false
+
+# Keep Next.js and the workspace CSS pipeline on a patched PostCSS release.
 overrides:
-  "next>postcss": "^8.5.10"
+  "next>postcss": "^8.5.34"
   "source-map-js": "^1.2.2"
 
 # Native addons that must compile on install (the admin console's SQLite driver).
-onlyBuiltDependencies:
-  - better-sqlite3
+allowBuilds:
+  better-sqlite3: true
+minimumReleaseAgeStrict: true

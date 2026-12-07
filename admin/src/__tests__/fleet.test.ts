@@ -37,7 +37,7 @@ import * as agentDiagnostics from '@/app/api/agent/diagnostics/route';
 import * as fleetConnect from '@/app/api/fleet/connect/route';
 import * as managedSettings from '@/app/api/fleet/managed-settings/route';
 import * as connectToken from '@/app/api/agent/connect/token/route';
-import { middleware } from '@/middleware';
+import { proxy } from '@/proxy';
 import { createHash } from 'node:crypto';
 import * as machineDiagnostics from '@/app/api/fleet/machines/[id]/diagnostics/route';
 import { KEEP_PER_MACHINE, MAX_DIAGNOSTICS_BYTES } from '@/lib/db/repos/diagnostics';
@@ -576,11 +576,11 @@ describe('audit trail of fleet actions', () => {
   });
 
   it('sends signed-out page requests to sign-in and back to the same page', async () => {
-    const r = await middleware(new NextRequest(new URL('http://localhost:3001/fleet/connect?redirect_uri=http%3A%2F%2F127.0.0.1%3A5%2Fcb&state=s')));
+    const r = await proxy(new NextRequest(new URL('http://localhost:3001/fleet/connect?redirect_uri=http%3A%2F%2F127.0.0.1%3A5%2Fcb&state=s')));
     const loc = new URL(r.headers.get('location')!);
     expect(loc.pathname).toBe('/login');
     expect(loc.searchParams.get('redirect')).toBe('/fleet/connect?redirect_uri=http%3A%2F%2F127.0.0.1%3A5%2Fcb&state=s');
-    const api = await middleware(new NextRequest(new URL('http://localhost:3001/api/fleet/machines')));
+    const api = await proxy(new NextRequest(new URL('http://localhost:3001/api/fleet/machines')));
     expect(api.status).toBe(401);
   });
 

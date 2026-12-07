@@ -1,7 +1,12 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-bookworm-slim AS deps
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN corepack enable && corepack prepare pnpm@10.27.0 --activate
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS node-runtime
+# Wolfi packages Node and OpenSSL separately so the runtime receives OpenSSL fixes.
+RUN apk upgrade --no-cache && apk add --no-cache nodejs-26
+RUN addgroup -S -g 1000 node && adduser -S -u 1000 -G node node
+
+FROM node-runtime AS deps
+RUN apk add --no-cache npm-12 python-3.13 build-base
+RUN npm install --global --no-fund --no-audit pnpm@12.26.0
 WORKDIR /repo
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json .npmrc .pnpmfile.cjs ./
 COPY admin/package.json admin/
@@ -14,8 +19,8 @@ COPY admin admin
 WORKDIR /repo/admin
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
-FROM node:22-bookworm-slim AS runner
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && mkdir -p /data && chown node:node /data
+FROM node-runtime AS runner
+RUN mkdir -p /data && chown node:node /data
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3001 HOSTNAME=0.0.0.0 ADMIN_DB_PATH=/data/admin.sqlite
 COPY --from=build --chown=node:node /repo/admin/.next/standalone ./

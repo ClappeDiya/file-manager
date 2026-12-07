@@ -24,7 +24,7 @@ export const b64 = (b: Buffer) => b.toString('base64url');
 export class Authenticator {
   readonly id = crypto.randomBytes(16);
   counter = 0;
-  private keys: crypto.KeyPairKeyObjectResult;
+  private keys: { publicKey: crypto.KeyObject; privateKey: crypto.KeyObject };
   constructor(readonly kind: 'es256' | 'ed25519' = 'es256') {
     this.keys = kind === 'es256' ? crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }) : crypto.generateKeyPairSync('ed25519');
   }

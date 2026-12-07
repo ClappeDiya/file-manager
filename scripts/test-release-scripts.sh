@@ -97,7 +97,13 @@ if scripts/docker-build.sh --dry-run --platforms linux/riscv64 >/dev/null 2>&1; 
 out="$(scripts/docker-build.sh --dry-run --platforms linux/amd64 2>&1)"
 expect_contains "single platform loads locally" "$out" "--load"
 if grep -q 'uname -m' docker/ufop-server.Dockerfile; then bad "Dockerfile still uses uname -m"; else ok "Dockerfile uses TARGETARCH"; fi
-expect_contains "Dockerfile multi-arch stages" "$(cat docker/ufop-server.Dockerfile)" 'FROM --platform=$BUILDPLATFORM' "ARG TARGETARCH" 'id=ufop-server-target-${TARGETARCH}'
+dockerfile="$(cat docker/ufop-server.Dockerfile)"
+expect_contains "Dockerfile multi-arch stages" "$dockerfile" 'FROM --platform=$BUILDPLATFORM' "ARG TARGETARCH" 'id=ufop-server-target-fedora45-${TARGETARCH}'
+expect_contains "Dockerfile requires patched WebKitGTK and JavaScriptCore" "$dockerfile" \
+  '"webkit2gtk4.1 >= 2.54.3"' '"javascriptcoregtk4.1 >= 2.54.3"' 'FROM server-base AS server' $'\nFROM server-base\n'
+
+expect_contains "Dockerfile preserves the headless container identity" "$dockerfile" \
+  'groupadd --system --gid 997 ufop' '--uid 10001 --gid ufop'
 
 echo "==> packaging"
 if [[ -x cli/target/debug/ufop ]]; then

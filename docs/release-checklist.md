@@ -175,10 +175,40 @@ Before anything is uploaded the script runs `scripts/verify-release.sh --require
 ./scripts/docker-build.sh --push --append-node ssh://arm64-host   # arm64 built natively on another machine
 ```
 
-The web UI stage runs once on the build machine's platform (its output is the same for every architecture); the server is compiled natively for each platform. A foreign platform runs under QEMU (`tonistiigi/binfmt` is installed when the builder lacks it). That is the robust choice because `ufop-server` links GTK/WebKitGTK through the Tauri library, which a cross-compiler would need a complete arm64 sysroot for, but emulation is slow: expect an emulated arm64 release build to take several times as long as a native one (roughly 4–8× on typical hardware; an hour or more from a cold cache). Cargo registry and target caches are kept per architecture (`--mount=type=cache`), so later builds are much faster; `--append-node` with a native arm64 machine avoids emulation entirely.
+The headless image rebuilds Fedora’s OpenSSL RPMs with the upstream 4.0.4 security release while the official Fedora 45 update is pending. The Docker build checks the signed Fedora source RPM and both archive checksums, applies Fedora’s packaging and crypto-policy patches, runs the package test suite, and installs the rebuilt runtime and development RPMs. Once Fedora ships an equivalent security update, verify the installed versions and both container architectures before switching back to the Fedora repository packages.
+
+Build and scan each architecture locally before publishing. Use `--no-cache` to refresh the signed Fedora updates. The headless builder and runtime share a digest-pinned Fedora 45 base, and the build requires WebKitGTK 4.1 and JavaScriptCoreGTK 4.1 at version 2.54.3 or newer. Scan these images with Grype, which uses Fedora's Bodhi advisories. [Fedora WebKitGTK package](https://packages.fedoraproject.org/pkgs/webkitgtk/webkit2gtk4.1/fedora-45-updates.html) · [Grype OS coverage](https://oss.anchore.com/docs/capabilities/all-os/).
+
+```bash
+docker build --no-cache --platform linux/arm64 -f docker/ufop-server.Dockerfile -t ufop-server:verify-arm64 .
+docker build --no-cache --platform linux/amd64 -f docker/ufop-server.Dockerfile -t ufop-server:verify-amd64 .
+grype docker:ufop-server:verify-arm64 --fail-on high
+grype docker:ufop-server:verify-amd64 --fail-on high
+```
+
+The web UI builds on the builder's architecture and its output works on both targets. The server builds in the target's userspace so that GTK and WebKitGTK resolve against the target libraries. Prefer a native build node for each architecture and use `--append-node` for the other node. An Apple Silicon builder with Rosetta registered can also build AMD64. If QEMU fails at `rustc -vV`, switch to a native AMD64 node or a builder with Rosetta. Cargo registry and target caches are kept per architecture. [Rust QEMU issue](https://github.com/rust-lang/rust/issues/147026).
 
 - [ ] `docker buildx imagetools inspect ghcr.io/clappediya/ufop-server:v<version>` lists `linux/amd64` and `linux/arm64`
 - [ ] `docker run --rm --platform linux/arm64 ghcr.io/clappediya/ufop-server:v<version> --version` prints the version
+
+
+### Web containers
+
+The admin and marketing images install Wolfi's Node 26 runtime and dynamically linked OpenSSL. npm and pnpm are available during the build. Keep the runtime and builder on the same base so the admin SQLite native module runs against the glibc it was built for.
+
+Scan the admin, marketing, and digest-pinned releases proxy images using the same updated vulnerability database as the headless images. Verify admin sign-in and a protected route with disposable credentials. Check the marketing home page, documentation routes and search. The releases proxy runs NGINX as a non-root user and retains the updater's HTTP 302 contract.
+
+```bash
+curl --fail --silent --show-error "$RELEASES_URL/healthz"
+curl --head --silent --show-error "$RELEASES_URL/"
+curl --head --silent --show-error "$RELEASES_URL/latest.json"
+```
+
+The health path returns `200` with body `ok`. The other requests redirect to the repository's latest release and its `latest.json` asset. Verify that an encoded asset path and query string are preserved in `Location`.
+
+### Headless TLS
+
+The Rustls AWS-LC provider prefers `X25519MLKEM768` in TLS 1.3. Clients limited to classical key exchange can still connect when they meet the configured TLS version floor. Generated certificates retain their existing CA when the server renews a leaf. Verify both key exchange groups with a client that trusts that CA, check that a wrong hostname fails, and confirm that a TLS 1.2 client cannot connect to a TLS 1.3-only listener.
 
 ---
 

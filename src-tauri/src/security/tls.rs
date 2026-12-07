@@ -343,7 +343,7 @@ pub fn cert_fingerprint(der: &[u8]) -> String {
 }
 
 fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
-    std::sync::Arc::new(rustls::crypto::ring::default_provider())
+    std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// Accepts only certificates whose SHA-256 fingerprint is pinned; the
@@ -427,7 +427,7 @@ impl rustls::client::danger::ServerCertVerifier for ExactOrWebPki {
 /// signature checks out: the caller then reads the presented certificate
 /// and decides (trust on first use).
 pub fn server_cert_verifier(pins: &[String]) -> Result<std::sync::Arc<dyn rustls::client::danger::ServerCertVerifier>, AppError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pins: Vec<String> = pins
         .iter()
         .map(|p| normalize_fingerprint(p).ok_or_else(|| AppError::validation(format!("'{p}' is not a SHA-256 certificate fingerprint (64 hex digits)"))))
@@ -443,7 +443,7 @@ pub fn server_cert_verifier(pins: &[String]) -> Result<std::sync::Arc<dyn rustls
 /// - `accept_invalid`: any certificate (test setups only);
 /// - otherwise web PKI roots plus the certificates in `ca_pem`.
 pub fn client_config(accept_invalid: bool, ca_pem: Option<&str>, pins: &[String]) -> Result<rustls::ClientConfig, AppError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     if !pins.is_empty() {
         let pins: Vec<String> = pins
             .iter()
@@ -486,7 +486,7 @@ pub fn client_config(accept_invalid: bool, ca_pem: Option<&str>, pins: &[String]
 /// certificate, and return the server certificate's SHA-256 fingerprint —
 /// for the user to compare and pin.
 pub async fn fetch_fingerprint(host: &str, port: u16, timeout: std::time::Duration) -> Result<String, AppError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let seen: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
     let cfg = rustls::ClientConfig::builder()
         .dangerous()
@@ -673,7 +673,7 @@ mod pinning_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn pins_are_enforced_for_http_clients() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
         let der = cert.cert.der().to_vec();
         let fp = cert_fingerprint(&der);
