@@ -255,10 +255,20 @@ async fn security_headers(State(st): State<ServerState>, req: Request, next: Nex
     res
 }
 
-async fn host_check(State(st): State<ServerState>, req: Request, next: Next) -> Response {
-    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
-    if !st.cfg.host_allowed(host) {
+async fn host_check(State(st): State<ServerState>, mut req: Request, next: Next) -> Response {
+    let host_header = req.headers().get(header::HOST);
+    let authority = req.uri().authority().filter(|_| req.version() == axum::http::Version::HTTP_2).map(|value| value.as_str());
+    let host = authority.or_else(|| host_header.and_then(|value| value.to_str().ok())).unwrap_or("");
+    let invalid_authority = authority.is_some_and(|value| {
+        value.contains('@') || host_header.is_some_and(|header| !header.to_str().is_ok_and(|header| header.eq_ignore_ascii_case(value)))
+    });
+
+    if invalid_authority || !st.cfg.host_allowed(host) {
         return (StatusCode::MISDIRECTED_REQUEST, Json(json!({"error_type":"host","message":format!("Host '{host}' is not allowed"),"advice":"Add it with --allowed-hostnames."}))).into_response();
+    }
+    // CSRF and OAuth use the validated Host header downstream.
+    if let Some(host) = authority.and_then(|value| HeaderValue::from_str(value).ok()) {
+        req.headers_mut().insert(header::HOST, host);
     }
     next.run(req).await
 }
@@ -1425,7 +1435,7 @@ pub fn enforce_data_dir_permissions(dir: &std::path::Path) -> Result<(), AppErro
 /// `POST /server/shutdown`) drains running backups, then open connections.
 pub async fn serve(st: ServerState) -> Result<(), AppError> {
     // Several TLS backends are linked (reqwest, axum-server); pick one explicitly.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let addr = st.cfg.bind_addr()?;
     let tls = st.cfg.tls.clone();
     let min_tls = st.cfg.min_tls;

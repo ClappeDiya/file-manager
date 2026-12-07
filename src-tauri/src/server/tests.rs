@@ -106,6 +106,32 @@ async fn host_check_and_preauth() {
 }
 
 #[tokio::test]
+async fn http2_uses_the_validated_authority_for_host_and_origin_checks() {
+    let s = start(ServerConfig::default(), None).await;
+    let local_url: reqwest::Url = s.base.parse().unwrap();
+    let local_address = format!("127.0.0.1:{}", local_url.port().unwrap()).parse().unwrap();
+    let client = reqwest::Client::builder().no_proxy().http2_prior_knowledge().resolve("other.example", local_address).build().unwrap();
+
+    let health = client.get(format!("{}/api/v1/health", s.base)).send().await.unwrap();
+    assert_eq!(health.version(), reqwest::Version::HTTP_2);
+    assert_eq!(health.status(), StatusCode::OK);
+
+    let login = client
+        .post(format!("{}/api/v1/auth/login", s.base))
+        .header(header::ORIGIN, &s.base)
+        .json(&json!({ "password": "server-password" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+
+    let mut forbidden_url = local_url.join("/api/v1/health").unwrap();
+    forbidden_url.set_host(Some("other.example")).unwrap();
+    let health = client.get(forbidden_url).send().await.unwrap();
+    assert_eq!(health.status(), StatusCode::MISDIRECTED_REQUEST);
+}
+
+#[tokio::test]
 async fn backup_and_restore_over_rest_and_rpc() {
     let s = start(ServerConfig::default(), None).await;
     let tok = s.login().await;

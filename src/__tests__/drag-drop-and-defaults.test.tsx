@@ -84,8 +84,10 @@ describe("drag-and-drop confirmation", () => {
     fireEvent.click(ok);
     expect(onConfirm).not.toHaveBeenCalled();
     answer({ level: "high", reasons: ["Moves 40× more files than usual"], baseline_sample_size: 5, baseline_median_files: 2, baseline_median_bytes: 0, intent_hash: "h1", requires_confirmation: true });
-    await waitFor(() => expect(ok).toBeEnabled());
-    expect(ok).toHaveFocus();
+    await waitFor(() => {
+      expect(ok).toBeEnabled();
+      expect(ok).toHaveFocus();
+    });
     fireEvent.click(ok);
     expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ requires_confirmation: true }));
   });

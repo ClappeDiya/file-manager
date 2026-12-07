@@ -7,7 +7,7 @@
 # Flow:
 #   1. Verify git tree (warn on dirty).
 #   2. Build + push marketing image to GHCR (sha-<short> + production tags).
-#   3. Rsync compose file + Caddyfile to /opt/filemanager on the VPS.
+#   3. Rsync compose file + NGINX config to /opt/filemanager on the VPS.
 #   4. SSH: docker login ghcr.io + compose pull + compose up -d.
 #   5. Health-check the four production URLs over HTTPS.
 # =============================================================================
@@ -68,16 +68,16 @@ else
     "${SSH_BASE[@]}" "mkdir -p ${REMOTE_DIR}/releases-proxy"
 fi
 
-# --- 3. Sync compose + Caddyfile ---------------------------------------------
+# --- 3. Sync compose + NGINX config ---------------------------------------------
 echo ""
-echo "[3/5] Syncing compose file and Caddyfile..."
+echo "[3/5] Syncing compose file and NGINX config..."
 rsync -avz -e "$RSYNC_RSH" \
     docker-compose.ghcr.yml \
     "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/docker-compose.ghcr.yml"
 
 rsync -avz -e "$RSYNC_RSH" \
-    releases-proxy/Caddyfile \
-    "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/releases-proxy/Caddyfile"
+    releases-proxy/nginx.conf \
+    "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/releases-proxy/nginx.conf"
 
 # Optional .env.production if present (gitignored)
 if [[ -f .env.production ]]; then

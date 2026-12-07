@@ -33,7 +33,7 @@ FileManager/
 - **UI:** shadcn/ui + React Aria + Tailwind v4 + lucide-react icons
 - **Data:** TanStack Query, TanStack Table, TanStack Virtual
 - **Admin/Marketing:** Next.js 15 App Router + TypeScript + Tailwind v4
-- **Package manager:** pnpm 10.27.0 (workspaces)
+- **Package manager:** pnpm 12.26.0 (workspaces)
 
 ## Common commands
 

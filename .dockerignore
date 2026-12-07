@@ -1,4 +1,7 @@
 **/node_modules
+**/.next
+**/*.tsbuildinfo
+**/.env*
 **/target
 dist
 .git

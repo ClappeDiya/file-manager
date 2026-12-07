@@ -20,32 +20,44 @@
 # UFOP_SERVER_PORT, UFOP_SERVER_ALLOWED_HOSTNAMES, UFOP_SERVER_PREAUTH_TOKENS,
 # UFOP_SERVER_CORS_ORIGINS, UFOP_SETTINGS_ENCRYPTION_KEY, UFOP_ALLOWED_BACKENDS…
 
-# The Node builder can use the Docker Official Images mirror when rate-limited.
-#   --build-arg REGISTRY=public.ecr.aws/docker/library
-ARG REGISTRY=docker.io/library
 # Fedora's signed updates provide patched WebKitGTK 4.1 for both architectures.
 ARG SERVER_BASE=docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
 
 # ── Web UI (once, on the build machine's platform) ──
-FROM --platform=$BUILDPLATFORM ${REGISTRY}/node:22-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS web
 WORKDIR /src
-RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh corepack enable
+RUN apk upgrade --no-cache && apk add --no-cache nodejs-26 npm-12
+RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh npm install --global --no-fund --no-audit pnpm@12.26.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs ./
 COPY packages ./packages
 COPY admin/package.json ./admin/package.json
 COPY marketing/package.json ./marketing/package.json
-RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh sh -c 'corepack prepare --activate && pnpm install --frozen-lockfile --ignore-scripts'
+RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh pnpm install --frozen-lockfile --ignore-scripts
 COPY . .
 RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh pnpm build
+
+# ── Fedora OpenSSL security update (per target platform) ──
+FROM ${SERVER_BASE} AS openssl-build
+WORKDIR /work
+RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh sh -c 'dnf -y ${SSL_CERT_FILE:+--setopt=sslcacert="$SSL_CERT_FILE"} --setopt=install_weak_deps=False install rpm-build cpio dnf5-plugins curl-minimal'
+RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh \
+    --mount=type=bind,source=docker/build-fedora-openssl.sh,target=/build-fedora-openssl.sh \
+    sh /with-ca.sh bash /build-fedora-openssl.sh
+
+FROM scratch AS openssl-rpm
+COPY --from=openssl-build /work/rpm/RPMS /rpms
 
 # ── Shared server base (per target platform) ──
 FROM ${SERVER_BASE} AS server-base
 # Keep the compiler and runtime on the same package set and retain the RPM
 # inventory for scanning. The version floors protect both WebKitGTK packages.
-RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh sh -c 'dnf -y ${SSL_CERT_FILE:+--setopt=sslcacert="$SSL_CERT_FILE"} upgrade --refresh \
+RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh \
+    --mount=type=bind,from=openssl-rpm,source=/rpms,target=/tmp/openssl-rpms \
+    sh /with-ca.sh sh -c 'dnf -y ${SSL_CERT_FILE:+--setopt=sslcacert="$SSL_CERT_FILE"} upgrade --refresh \
     && dnf -y ${SSL_CERT_FILE:+--setopt=sslcacert="$SSL_CERT_FILE"} --setopt=install_weak_deps=False install \
       "webkit2gtk4.1 >= 2.54.3" "javascriptcoregtk4.1 >= 2.54.3" \
-      gtk3 libayatana-appindicator-gtk3 openssl-libs ca-certificates tini par2cmdline shadow-utils \
+      gtk3 libayatana-appindicator-gtk3 /tmp/openssl-rpms/*/openssl-libs-4.0.4-*.rpm \
+      ca-certificates tini par2cmdline shadow-utils \
     && dnf clean all && rm -f /tmp/extra-ca.crt'
 
 # ── Server binary ──
@@ -53,8 +65,10 @@ FROM server-base AS server
 # Set by BuildKit for each --platform (amd64, arm64); plain `docker build` sets it too.
 ARG TARGETARCH
 ENV PATH=/root/.cargo/bin:$PATH
-RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh sh -c 'dnf -y ${SSL_CERT_FILE:+--setopt=sslcacert="$SSL_CERT_FILE"} --setopt=install_weak_deps=False install \
-      gcc gcc-c++ make curl-minimal pkgconf-pkg-config openssl-devel \
+RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh \
+    --mount=type=bind,from=openssl-rpm,source=/rpms,target=/tmp/openssl-rpms \
+    sh /with-ca.sh sh -c 'dnf -y ${SSL_CERT_FILE:+--setopt=sslcacert="$SSL_CERT_FILE"} --setopt=install_weak_deps=False install \
+      gcc gcc-c++ make curl-minimal pkgconf-pkg-config /tmp/openssl-rpms/*/openssl-devel-4.0.4-*.rpm \
       webkit2gtk4.1-devel gtk3-devel libsoup3-devel libayatana-appindicator-gtk3-devel librsvg2-devel \
     && dnf clean all && rm -f /tmp/extra-ca.crt'
 RUN --mount=type=secret,id=ca --mount=type=bind,source=docker/with-ca.sh,target=/with-ca.sh sh /with-ca.sh sh -c 'case "${TARGETARCH}" in \

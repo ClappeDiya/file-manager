@@ -80,9 +80,9 @@ impl PeerIdentity {
     /// TLS server config: our certificate, and any client certificate
     /// (the connection handler checks its fingerprint).
     pub fn server_config(&self) -> Result<Arc<rustls::ServerConfig>, AppError> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let cfg = rustls::ServerConfig::builder()
-            .with_client_cert_verifier(Arc::new(AnyClientCert(Arc::new(rustls::crypto::ring::default_provider()))))
+            .with_client_cert_verifier(Arc::new(AnyClientCert(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))))
             .with_single_cert(vec![self.cert_der()?], self.key_der()?)
             .map_err(|e| AppError::internal(format!("Peer TLS: {e}")))?;
         Ok(Arc::new(cfg))

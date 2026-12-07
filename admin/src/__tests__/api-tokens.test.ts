@@ -1,7 +1,7 @@
 /** Console API tokens: scoped to a subset of the owner's permissions, expiring, revocable, never for account changes. */
 import { describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
-import { middleware } from '@/middleware';
+import { proxy } from '@/proxy';
 import { db } from '@/lib/db';
 import { createOrg, setMembership } from '@/lib/db/repos/orgs';
 import { setSecurity } from '@/lib/db/repos/security';
@@ -161,7 +161,7 @@ describe('console API tokens', () => {
 
   it('passes bearer-token API calls through the middleware only without a session cookie', async () => {
     const post = (headers: Record<string, string>) =>
-      middleware(
+      proxy(
         new NextRequest(new URL('http://localhost:3001/api/fleet/jobs'), {
           method: 'POST',
           headers,

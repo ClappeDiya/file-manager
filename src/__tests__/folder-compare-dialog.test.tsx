@@ -138,22 +138,22 @@ function backend(cmd: string, args: Record<string, unknown>): unknown {
 
 const calls = (cmd: string) => mockInvoke.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as Record<string, unknown>);
 
-const sizeDescriptors = {
-  h: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight"),
-  w: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth"),
-};
+let restoreViewport: () => void;
 
 beforeAll(() => {
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
   // The virtualised tree renders the rows that fit its (jsdom-less) height.
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 600 });
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 900 });
+  const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+  const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
+  restoreViewport = () => {
+    height.mockRestore();
+    width.mockRestore();
+  };
 });
 
 afterAll(() => {
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
-  if (sizeDescriptors.h) Object.defineProperty(HTMLElement.prototype, "offsetHeight", sizeDescriptors.h);
-  if (sizeDescriptors.w) Object.defineProperty(HTMLElement.prototype, "offsetWidth", sizeDescriptors.w);
+  restoreViewport();
 });
 
 beforeEach(() => {

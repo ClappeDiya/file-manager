@@ -69,7 +69,7 @@ async function bootstrap() {
     // Served by ufop-server: the headless web UI (sign-in + Backups).
     const mod = window.__UFOP_SERVER__
       ? await import("./components/server/server-app")
-      : await import(/* @vite-ignore */ "./App");
+      : await import("./App");
     const App = mod.default;
 
     ReactDOM.createRoot(document.getElementById("root")!).render(

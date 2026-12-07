@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import path from 'path';
 
 export default defineConfig({
-  esbuild: { jsx: "automatic" },
+  oxc: { jsx: { runtime: 'automatic' } },
   resolve: { alias: { '@': path.resolve(__dirname, 'src'), '@ufop/ui-components': path.resolve(__dirname, '../packages/ui-components/src/index.ts') } },
   test: {
     environment: 'node',

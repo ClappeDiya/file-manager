@@ -35,7 +35,7 @@ pnpm admin:dev        # Start admin console on port 3001
 ```
 
 ### Package Manager
-pnpm 10.27.0. Monorepo with workspaces: root, `packages/design-tokens`, `packages/ui-components`, `admin`.
+pnpm 12.26.0. Monorepo with workspaces: root, `packages/design-tokens`, `packages/ui-components`, `admin`.
 
 ## Architecture
 

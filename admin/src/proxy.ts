@@ -32,7 +32,7 @@ function toLogin(request: NextRequest): NextResponse {
   return NextResponse.redirect(login);
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Agent endpoints authenticate themselves (Authorization header / report key).

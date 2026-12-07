@@ -34,7 +34,7 @@ export function TransferWorkspace({
   const select = useTransferWorkspace((s) => s.select);
   const session = sessions.find((s) => s.id === selectedId);
   const jobs = session?.jobs ?? allJobs;
-  error =
+  const queueError =
     error ??
     (jobs.some((j) => j.status_available === false)
       ? "This transfer is no longer in the current queue. Last known results are shown; check the destination files before starting a new transfer."
@@ -57,7 +57,7 @@ export function TransferWorkspace({
   );
   const status = !hasWork
     ? "Ready for a transfer"
-    : error
+    : queueError
       ? "Status unavailable"
       : result.failed
         ? done
@@ -127,7 +127,7 @@ export function TransferWorkspace({
           {
             reportedAt: new Date().toISOString(),
             scope: session ? "selected transfer" : "current queue",
-            statusFresh: !error,
+            statusFresh: !queueError,
             session: session ?? null,
             result,
             jobs,
@@ -148,7 +148,7 @@ export function TransferWorkspace({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          {result.failed || result.cancelled || hasNotes || error ? (
+          {result.failed || result.cancelled || hasNotes || queueError ? (
             <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
           ) : done ? (
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -424,9 +424,9 @@ export function TransferWorkspace({
           )}
         </>
       )}
-      {(error || actionError) && (
+      {(queueError || actionError) && (
         <p role="alert" className="text-xs text-[color:var(--color-error)]">
-          {actionError || error}
+          {actionError || queueError}
         </p>
       )}
       {report?.scope === reportScope && (

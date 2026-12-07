@@ -12,10 +12,13 @@ export function filterFiles<T extends { name: string; path: string; extension: s
   files: T[],
   filterText: string,
 ): T[] {
-  if (!filterText.trim()) return files;
+  const query = filterText.trim().toLowerCase();
+  if (!query) return files;
 
-  const query = filterText.toLowerCase().trim();
   const terms = query.split(/\s+/);
+  if (terms.length === 1) {
+    return files.filter((file) => file.name.toLowerCase().includes(query) || file.extension?.toLowerCase().includes(query));
+  }
 
   return files.filter((file) => {
     const name = file.name.toLowerCase();

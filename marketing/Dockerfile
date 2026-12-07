@@ -3,8 +3,13 @@
 # Marketing site for filemanager.clappe.com
 # Multi-stage build for Dokploy + GHCR pipeline.
 
-FROM node:22-alpine AS base
-RUN corepack enable && corepack prepare pnpm@10.27.0 --activate
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS node-runtime
+# Wolfi packages Node and OpenSSL separately so the runtime receives OpenSSL fixes.
+RUN apk upgrade --no-cache && apk add --no-cache nodejs-26
+
+FROM node-runtime AS base
+RUN apk add --no-cache npm-12
+RUN npm install --global --no-fund --no-audit pnpm@12.26.0
 WORKDIR /repo
 
 # ---------------------------------------------------------------------------
@@ -34,7 +39,7 @@ RUN pnpm build
 # ---------------------------------------------------------------------------
 # runner: minimal image for production
 # ---------------------------------------------------------------------------
-FROM node:22-alpine AS runner
+FROM node-runtime AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
