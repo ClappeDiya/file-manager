@@ -135,11 +135,26 @@ Releases are built and published from the release machine(s) with `scripts/relea
 | `x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu` | Linux of the same architecture (WebKitGTK is not cross-linked) | `.deb`, `.rpm`, `.AppImage` |
 | `x86_64-pc-windows-msvc` | Windows (Git Bash): MSI + NSIS; or Linux/macOS with `--windows-cross xwin` (`cargo-xwin`, `makensis`, `clang-cl`, `lld-link`): NSIS only | `.msi`, `-setup.exe` (+ updater `.sig`) |
 
-`--target T` (repeatable) builds only the named targets and fails early, with the reason, for one this host cannot build. `--windows` requires the Windows target, `--no-windows` leaves it out. A full release therefore runs once per machine (Mac, Linux, Windows): run `--no-publish` on each, copy every machine's `release-artifacts/vX.Y.Z/` into one folder, run `scripts/release-checksums.sh --dir <folder>` there (one `SHA256SUMS` for the whole release), then `gh release create vX.Y.Z <folder>/*`. A single-machine release just runs the script without `--no-publish`.
+`--target T` selects the platform builds. `--windows` requires the Windows target and `--no-windows` leaves it out. The version argument must match the application manifests. The script stages fresh bundles, verifies their updater signatures and signed version, and preserves an existing staged release. Direct publication uploads to a GitHub draft and makes it public only after the asset upload succeeds.
+
+For a multi-machine release, build the same committed version with `--no-publish` on each machine. Copy the installers, signatures, and other assets into one directory. Generate a single `latest.json` and checksum set for that directory, then create a GitHub draft using the verified tag for that source commit.
+
+```bash
+python3 scripts/release-updater-manifest.py --dir "$STAGE" --version "$VERSION" \
+  --target universal-apple-darwin --target x86_64-pc-windows-msvc \
+  --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
+scripts/release-checksums.sh --dir "$STAGE"
+scripts/verify-release.sh --dir "$STAGE" --require-all
+gh release create "v$VERSION" --draft --verify-tag "$STAGE"/*
+```
+
+Confirm the draft contains the complete signed asset set before publishing it. Use Developer ID signing and Apple notarization for public Mac builds and Authenticode for public Windows builds. Keep platform credentials on the signing machines. The manifest links to the exact release tag, so installing an update cannot race the promotion of a newer release.
+
+The desktop client checks `/api/updates/latest` on the marketing site. The route returns HTTP 204 when GitHub has no published stable release, redirects to the tagged `latest.json` when the asset exists, and returns HTTP 503 when the provider or the expected manifest is unavailable. Verify both the route and the signed download before promoting a release.
 
 ### Windows signing and winget
 
-- Signing is optional and set by the environment: `WINDOWS_SIGN_CERT_THUMBPRINT` (a certificate in the Windows store, e.g. on a token) or `WINDOWS_SIGN_CERT_FILE` + `WINDOWS_SIGN_CERT_PASSWORD` (a `.pfx`); `WINDOWS_SIGN_TIMESTAMP_URL` (default DigiCert). It is passed to Tauri as `bundle.windows.signCommand`, so the app, the MSI and the NSIS installer are signed during bundling, before the updater signatures are made. On Windows the command is `packaging/windows/sign.ps1` (signtool, then `signtool verify /pa`); cross builds use `packaging/windows/sign.sh` (osslsigncode). Secrets stay in the environment, never in the Tauri config. `ufop.exe` and `ufop-server.exe` are signed the same way.
+- Configure `WINDOWS_SIGN_CERT_THUMBPRINT` for the Windows certificate store or `WINDOWS_SIGN_CERT_FILE` and `WINDOWS_SIGN_CERT_PASSWORD` for a `.pfx`. `WINDOWS_SIGN_TIMESTAMP_URL` defaults to DigiCert. Tauri signs the app, MSI, and NSIS installer before creating the updater signatures. Windows uses `packaging/windows/sign.ps1` with `signtool` and cross builds use `packaging/windows/sign.sh` with `osslsigncode`. The same signing command also signs `ufop.exe` and `ufop-server.exe`.
 - [ ] `--print-plan` says "signed with …" for the Windows target
 - [ ] Right-click → Properties → Digital Signatures on the installer shows the certificate and a timestamp
 - winget: when `FileManager-<version>-x64-setup.exe` was built, `packaging/windows/winget/generate-manifest.sh` writes `UFOP.UnifiedFileOps.yaml`, `.installer.yaml` (NSIS, plus the MSI when present, with their SHA-256) and `.locale.en-US.yaml` (manifest schema 1.6) into the release. Submit them with `wingetcreate submit <folder>` (or a pull request to microsoft/winget-pkgs under `manifests/u/UFOP/UnifiedFileOps/<version>/`).

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
-import { Apple, Monitor, Server, Terminal, ShieldCheck, AlertCircle } from 'lucide-react';
+import { Apple, Monitor, Server, ShieldCheck, AlertCircle } from 'lucide-react';
+import { fetchLatestRelease, FILEMANAGER_REPO, type ReleaseAsset } from '@/lib/github-releases';
 
 export const metadata: Metadata = {
   title: 'Download',
@@ -8,24 +9,13 @@ export const metadata: Metadata = {
 
 export const revalidate = 300;
 
-const REPO = 'ClappeDiya/file-manager';
-
-type GHAsset = { name: string; browser_download_url: string };
-type GHRelease = {
-  tag_name: string;
-  name: string;
-  published_at: string;
-  html_url: string;
-  prerelease: boolean;
-  assets: GHAsset[];
-};
-
 type Download = {
   label: string;
   // Literal filename produced by scripts/release-local.sh. We try this first,
   // then fall back to the first asset whose name matches `pattern`.
   literal: string;
   pattern: RegExp;
+  hideWhenUnavailable?: boolean;
 };
 
 type Platform = {
@@ -34,7 +24,6 @@ type Platform = {
   icon: typeof Apple;
   requirement: string;
   downloads: Download[];
-  code: string | null;
 };
 
 const platforms: Platform[] = [
@@ -45,8 +34,9 @@ const platforms: Platform[] = [
     requirement: 'macOS 10.15 Catalina or newer · Apple Silicon + Intel',
     downloads: [
       { label: 'Universal .dmg', literal: 'FileManager-latest-universal.dmg', pattern: /universal\.dmg$/i },
+      { label: 'Apple Silicon .dmg', literal: 'FileManager-latest-mac-arm64.dmg', pattern: /(?:mac-arm64|aarch64)\.dmg$/i, hideWhenUnavailable: true },
+      { label: 'Intel .dmg', literal: 'FileManager-latest-mac-x64.dmg', pattern: /(?:mac-x64|x64)\.dmg$/i, hideWhenUnavailable: true },
     ],
-    code: 'brew install --cask ClappeDiya/tap/unified-file-ops',
   },
   {
     id: 'windows',
@@ -57,45 +47,32 @@ const platforms: Platform[] = [
       { label: '.exe installer (NSIS)', literal: 'FileManager-latest-x64-setup.exe', pattern: /x64-setup\.exe$/i },
       { label: '.msi (WiX)', literal: 'FileManager-latest-x64.msi', pattern: /x64.*\.msi$/i },
     ],
-    code: 'winget install UFOP.UnifiedFileOps',
   },
   {
     id: 'linux',
     title: 'Linux',
     icon: Server,
-    requirement: 'glibc 2.31+ · x86_64 · GTK 3 + WebKit2GTK 4.1',
+    requirement: 'glibc 2.31+ · GTK 3 + WebKit2GTK 4.1',
     downloads: [
-      { label: '.AppImage', literal: 'FileManager-latest-amd64.AppImage', pattern: /\.AppImage$/i },
-      { label: '.deb (Debian / Ubuntu)', literal: 'FileManager-latest-amd64.deb', pattern: /\.deb$/i },
-      { label: '.rpm (Fedora / RHEL)', literal: 'FileManager-latest-amd64.rpm', pattern: /\.rpm$/i },
+      { label: '.AppImage (x86_64)', literal: 'FileManager-latest-amd64.AppImage', pattern: /(?:amd64|x86_64)\.AppImage$/i },
+      { label: '.deb (x86_64)', literal: 'FileManager-latest-amd64.deb', pattern: /(?:amd64|x86_64)\.deb$/i },
+      { label: '.rpm (x86_64)', literal: 'FileManager-latest-amd64.rpm', pattern: /(?:amd64|x86_64)\.rpm$/i },
+      { label: '.AppImage (ARM64)', literal: 'FileManager-latest-arm64.AppImage', pattern: /(?:arm64|aarch64)\.AppImage$/i },
+      { label: '.deb (ARM64)', literal: 'FileManager-latest-arm64.deb', pattern: /(?:arm64|aarch64)\.deb$/i },
+      { label: '.rpm (ARM64)', literal: 'FileManager-latest-arm64.rpm', pattern: /(?:arm64|aarch64)\.rpm$/i },
     ],
-    code: null,
   },
 ];
 
-async function fetchLatestRelease(): Promise<GHRelease | null> {
-  try {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'filemanager.clappe.com' },
-      next: { revalidate: 300 },
-    });
-    if (!r.ok) return null;
-    return (await r.json()) as GHRelease;
-  } catch {
-    return null;
-  }
-}
-
-function resolveHref(d: Download, release: GHRelease | null): string | null {
-  if (!release) return null;
-  const literal = release.assets.find((a) => a.name === d.literal);
-  if (literal) return literal.browser_download_url;
-  const fallback = release.assets.find((a) => d.pattern.test(a.name));
-  return fallback ? fallback.browser_download_url : null;
+function resolveHref(d: Download, assets: ReleaseAsset[]): string | null {
+  const asset = assets.find((a) => a.name === d.literal) ?? assets.find((a) => d.pattern.test(a.name));
+  return asset?.browser_download_url ?? null;
 }
 
 export default async function DownloadPage() {
   const release = await fetchLatestRelease();
+  const assets = release.status === 'published' ? release.assets : [];
+  const hasInstaller = platforms.some(({ downloads }) => downloads.some((download) => resolveHref(download, assets)));
 
   return (
     <div className="container-wide py-16">
@@ -104,15 +81,15 @@ export default async function DownloadPage() {
         <p className="marketing-subheading mt-4">
           Choose your desktop platform below. Available installers link to the published release.
         </p>
-        {!release && (
+        {!hasInstaller && (
           <div className="mt-6 flex items-start gap-3 rounded-md border border-warning bg-warning-bg p-4">
             <AlertCircle size={18} className="mt-0.5 shrink-0 text-warning" />
             <div className="text-sm">
               <p className="font-medium text-warning-foreground">Installers currently unavailable.</p>
               <p className="mt-1 text-warning-foreground">
                 No public release could be loaded. Check availability on{' '}
-                <a href={`https://github.com/${REPO}`} className="underline" rel="noopener">
-                  the repo
+                <a href={`https://github.com/${FILEMANAGER_REPO}/releases`} className="underline" rel="noopener">
+                  GitHub Releases
                 </a>{' '}
                 or try again later.
               </p>
@@ -132,7 +109,7 @@ export default async function DownloadPage() {
 
             <ul className="space-y-2 mb-5">
               {platform.downloads.map((dl) => {
-                const href = resolveHref(dl, release);
+                const href = resolveHref(dl, assets);
                 if (href) {
                   return (
                     <li key={dl.label}>
@@ -146,6 +123,7 @@ export default async function DownloadPage() {
                     </li>
                   );
                 }
+                if (dl.hideWhenUnavailable) return null;
                 return (
                   <li key={dl.label}>
                     <span
@@ -160,16 +138,6 @@ export default async function DownloadPage() {
               })}
             </ul>
 
-            {platform.code && platform.downloads.some((download) => resolveHref(download, release)) && (
-              <div>
-                <p className="text-xs text-foreground-tertiary mb-2 flex items-center gap-1">
-                  <Terminal size={12} /> Package manager
-                </p>
-                <pre className="text-xs bg-background-secondary border border-border rounded-md p-3 font-mono overflow-x-auto">
-                  <code>{platform.code}</code>
-                </pre>
-              </div>
-            )}
           </section>
         ))}
       </div>
@@ -184,7 +152,7 @@ export default async function DownloadPage() {
           For manual verification, the SHA-256 checksums and signature files are attached to every GitHub release.
         </p>
         <a
-          href={`https://github.com/${REPO}/releases`}
+          href={`https://github.com/${FILEMANAGER_REPO}/releases`}
           className="text-sm font-medium"
           rel="noopener"
         >

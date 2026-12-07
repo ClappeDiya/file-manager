@@ -34,7 +34,9 @@ COPY packages/ui-components packages/ui-components
 COPY marketing marketing
 WORKDIR /repo/marketing
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm build
+RUN pnpm build \
+    && test ! -e .next/standalone/docs \
+    && test ! -e .next/standalone/CHANGELOG.md
 
 # ---------------------------------------------------------------------------
 # runner: minimal image for production

@@ -48,8 +48,8 @@ done
 signer="none"
 if [[ -n "$MINISIGN_KEY" ]]; then
   signer="minisign ($MINISIGN_KEY)"
-elif [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-  signer="tauri signer (TAURI_SIGNING_PRIVATE_KEY)"
+elif [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
+  signer="tauri signer (environment)"
 elif [[ -n "$OPENSSL_KEY" ]]; then
   signer="openssl ($OPENSSL_KEY)"
 fi
@@ -63,6 +63,13 @@ if [[ "$DRY_RUN" == true ]]; then
   exit 0
 fi
 [[ "$signer" != none ]] || { echo "release-checksums: no signing key (set TAURI_SIGNING_PRIVATE_KEY, or pass --minisign-key / --openssl-key)" >&2; exit 1; }
+
+DIR="$(cd "$DIR" && pwd -P)"
+if [[ -n "$MINISIGN_KEY" && "$MINISIGN_KEY" != /* ]]; then MINISIGN_KEY="$PWD/$MINISIGN_KEY"; fi
+if [[ -n "$OPENSSL_KEY" && "$OPENSSL_KEY" != /* ]]; then OPENSSL_KEY="$PWD/$OPENSSL_KEY"; fi
+if [[ -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" && "$TAURI_SIGNING_PRIVATE_KEY_PATH" != /* ]]; then
+  export TAURI_SIGNING_PRIVATE_KEY_PATH="$PWD/$TAURI_SIGNING_PRIVATE_KEY_PATH"
+fi
 
 sha256_line() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi
@@ -95,7 +102,7 @@ case "$signer" in
     ;;
   tauri*)
     # `tauri signer sign` writes SHA256SUMS.sig: the minisign signature, base64-encoded.
-    (cd "$ROOT" && pnpm -s tauri signer sign --private-key "$TAURI_SIGNING_PRIVATE_KEY" --password "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" "$DIR/SHA256SUMS" >/dev/null)
+    (cd "$ROOT" && pnpm -s tauri signer sign "$DIR/SHA256SUMS" >/dev/null)
     base64 -d < SHA256SUMS.sig > SHA256SUMS.minisig
     rm -f SHA256SUMS.sig
     ;;

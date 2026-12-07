@@ -12,4 +12,10 @@ for (const surface of surfaces) {
   }
   await access(new URL(chunk.file, dist));
 }
-console.log("The production bundle contains both the desktop and headless entry points.");
+
+const updater = Object.entries(manifest).find(([key]) => key.includes("/plugin-updater/dist-js/index.js"));
+if (!updater || !manifest["src/App.tsx"].dynamicImports?.includes(updater[0])) {
+  throw new Error("The desktop bundle cannot load the Tauri updater plugin");
+}
+await access(new URL(updater[1].file, dist));
+console.log("The production bundle contains both entry points and the desktop updater.");

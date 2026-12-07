@@ -1,17 +1,9 @@
-/**
- * T-064: Auto-Update Manager
- *
- * Frontend integration with Tauri's updater plugin.
- * Supports:
- *   - Check for updates (on-demand and periodic)
- *   - Differential downloads with signature verification
- *   - Update channels: stable (default), beta (opt-in)
- *   - Rollback to previous version on failure
- *   - Progress reporting during download/install
- */
+/** Desktop updater state and Tauri plugin integration. */
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { Update } from "@tauri-apps/plugin-updater";
+import { isTauriAvailable, tauriInvokeSafe } from "@/hooks/use-tauri";
 import { errorText } from "@/lib/error-text";
 import { inBlackout, loadManagedSettings, type ManagedUpdates } from "@/lib/managed-settings";
 
@@ -53,78 +45,14 @@ export interface UpdateProgress {
 // Tauri API bridge (lazy-loaded to avoid errors in web mode)
 // ---------------------------------------------------------------------------
 
-let tauriUpdaterApi: {
-  check: () => Promise<{ available: boolean; manifest?: UpdateInfo }>;
-  downloadAndInstall: (onProgress?: (progress: UpdateProgress) => void) => Promise<void>;
-} | null = null;
+async function checkForDesktopUpdate(): Promise<Update | null> {
+  if (!isTauriAvailable()) return null;
+  const { check } = await import("@tauri-apps/plugin-updater");
+  return check({ timeout: 15_000 });
+}
 
-async function getTauriUpdater() {
-  if (tauriUpdaterApi) return tauriUpdaterApi;
-
-  try {
-    // Dynamic import - may fail if running outside Tauri or if the plugin is not installed
-    // Use a variable to prevent Vite from statically analyzing the import
-    const pluginName = "@tauri-apps/plugin-updater";
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const mod: any = await import(/* @vite-ignore */ pluginName);
-    const updater = await mod.check();
-
-    if (updater) {
-      tauriUpdaterApi = {
-        check: async () => {
-          const result = await mod.check();
-          if (result) {
-            return {
-              available: true,
-              manifest: {
-                version: result.version,
-                date: result.date ?? "",
-                body: result.body ?? "",
-              },
-            };
-          }
-          return { available: false };
-        },
-        downloadAndInstall: async (onProgress) => {
-          const update = await mod.check();
-          if (!update) throw new Error("No update available");
-
-          let lastEmit = 0;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await update.downloadAndInstall((event: any) => {
-            if (event.event === "Started" && onProgress) {
-              onProgress({ downloaded: 0, total: event.data.contentLength ?? 0, percent: 0 });
-            } else if (event.event === "Progress" && onProgress) {
-              lastEmit += event.data.chunkLength;
-              const total = event.data.contentLength ?? 0;
-              const percent = total > 0 ? Math.round((lastEmit / total) * 100) : 0;
-              onProgress({ downloaded: lastEmit, total, percent });
-            } else if (event.event === "Finished" && onProgress) {
-              onProgress({ downloaded: lastEmit, total: lastEmit, percent: 100 });
-            }
-          });
-        },
-      };
-    } else {
-      // No update available but API accessible
-      tauriUpdaterApi = {
-        check: async () => ({ available: false }),
-        downloadAndInstall: async () => {
-          throw new Error("No update available");
-        },
-      };
-    }
-  } catch {
-    // Running outside Tauri (e.g., dev mode in browser)
-    tauriUpdaterApi = {
-      check: async () => ({ available: false }),
-      downloadAndInstall: async () => {
-        throw new Error("Updater not available in browser mode");
-      },
-    };
-  }
-
-  return tauriUpdaterApi!;
+function updateInfoFrom(update: Update): UpdateInfo {
+  return { version: update.version, date: update.date ?? "", body: update.body ?? "" };
 }
 
 // ---------------------------------------------------------------------------
@@ -201,16 +129,13 @@ export const useUpdater = create<UpdaterState>()(
         set({ status: "checking", error: null });
 
         try {
-          const api = await getTauriUpdater();
-          const result = await api.check();
+          const update = await checkForDesktopUpdate();
 
           const now = new Date().toISOString();
-          if (result.available && result.manifest) {
-            set({
-              status: "available",
-              updateInfo: result.manifest,
-              lastChecked: now,
-            });
+          if (update) {
+            const updateInfo = updateInfoFrom(update);
+            await update.close();
+            set({ status: "available", updateInfo, lastChecked: now });
 
             // Auto-download if enabled
             const { autoDownload } = get();
@@ -228,6 +153,7 @@ export const useUpdater = create<UpdaterState>()(
           set({
             status: "error",
             error: errorText(err, "Update check failed"),
+            updateInfo: null,
             lastChecked: new Date().toISOString(),
           });
         }
@@ -248,54 +174,49 @@ export const useUpdater = create<UpdaterState>()(
         });
 
         try {
-          const api = await getTauriUpdater();
-
-          // Track current version before update for rollback
-          set({ previousVersion: getCurrentAppVersion() });
-
-          await api.downloadAndInstall((progress) => {
-            set({ progress });
-          });
-
-          set({ status: "ready" });
-
-          // The Tauri updater will prompt for restart or auto-restart
-          // depending on the platform configuration
-        } catch (err) {
-          const errorMessage = errorText(err, "Download failed");
-
-          set({
-            status: "error",
-            error: errorMessage,
-          });
-
-          // Attempt rollback on failure
-          const { previousVersion } = get();
-          if (previousVersion) {
-            set({
-              rollbackInfo: {
-                previousVersion,
-                rolledBackAt: new Date().toISOString(),
-                reason: errorMessage,
-              },
-              status: "rolled-back",
-            });
+          const update = await checkForDesktopUpdate();
+          if (!update) {
+            set({ status: "up-to-date", updateInfo: null });
+            return;
           }
+
+          try {
+            if (update.version !== updateInfo.version) {
+              set({ status: "available", updateInfo: updateInfoFrom(update) });
+              return;
+            }
+
+            set({ previousVersion: update.currentVersion });
+            let total = 0;
+            let downloaded = 0;
+            await update.downloadAndInstall((event) => {
+              if (event.event === "Started") total = event.data.contentLength ?? 0;
+              if (event.event === "Progress") downloaded += event.data.chunkLength;
+              if (event.event === "Finished") set({ status: "installing" });
+              set({ progress: {
+                downloaded,
+                total: event.event === "Finished" ? downloaded : total,
+                percent: event.event === "Finished" ? 100 : total > 0 ? Math.min(100, Math.round(downloaded * 100 / total)) : 0,
+              } });
+            });
+            set({ status: "ready" });
+          } finally {
+            await update.close().catch(() => undefined);
+          }
+        } catch (err) {
+          set({ status: "error", error: errorText(err, "Update installation failed") });
         }
       },
 
       setChannel: (channel: UpdateChannel) => {
         if (get().managed?.channel) return;
         set({ channel });
-        // Invalidate cached API so next check uses new endpoint
-        tauriUpdaterApi = null;
       },
 
       applyManaged: (managed) => {
         set({ managed });
         if (managed?.channel && managed.channel !== get().channel) {
           set({ channel: managed.channel });
-          tauriUpdaterApi = null;
         }
         if (managed?.autoCheck !== null && managed?.autoCheck !== undefined) set({ autoCheck: managed.autoCheck });
       },
@@ -308,29 +229,7 @@ export const useUpdater = create<UpdaterState>()(
       setAutoDownload: (autoDownload: boolean) => set({ autoDownload }),
 
       rollback: async () => {
-        const { previousVersion } = get();
-        if (!previousVersion) {
-          set({
-            status: "error",
-            error: "No previous version available for rollback",
-          });
-          return;
-        }
-
-        set({
-          rollbackInfo: {
-            previousVersion,
-            rolledBackAt: new Date().toISOString(),
-            reason: "User-initiated rollback",
-          },
-          status: "rolled-back",
-        });
-
-        // In a real implementation, this would:
-        // 1. Restore the previous version from a backup
-        // 2. Restart the application
-        // For now, we record the intent - the actual rollback
-        // mechanism depends on the OS-level installer
+        set({ status: "error", error: "Automatic rollback is unavailable. Reinstall the previous signed release to roll back." });
       },
 
       dismiss: () => {
@@ -360,41 +259,27 @@ export const useUpdater = create<UpdaterState>()(
 // Helpers
 // ---------------------------------------------------------------------------
 
-function getCurrentAppVersion(): string {
-  // In Tauri, the version comes from tauri.conf.json
-  // This is a placeholder that would be replaced by the actual version at build time
-  return "0.1.0";
-}
-
-/**
- * Initialize periodic update checks.
- * Call once at app startup.
- */
+/** Start periodic checks only after loading the saved desktop privacy setting. */
 export function initAutoUpdateCheck(intervalMs = 4 * 60 * 60 * 1000): () => void {
+  if (!isTauriAvailable()) return () => undefined;
+
   let stopped = false;
-  const refreshManaged = async () => {
-    const m = await loadManagedSettings();
-    if (!stopped) useUpdater.getState().applyManaged(m?.updates ?? null);
+  const checkWhenDue = async () => {
+    const [managed, privacy] = await Promise.all([
+      loadManagedSettings(),
+      tauriInvokeSafe<{ auto_update_check: boolean } | null>("get_privacy_settings", undefined, null),
+    ]);
+    if (stopped) return;
+    useUpdater.getState().applyManaged(managed?.updates ?? null);
+    const state = useUpdater.getState();
+    const lastChecked = Date.parse(state.lastChecked ?? "") || 0;
+    if (privacy?.auto_update_check && state.autoCheck && Date.now() - lastChecked >= intervalMs) {
+      await state.checkForUpdates();
+    }
   };
 
-  // The organization's settings first (they may turn checks off or pick the channel).
-  void refreshManaged().then(() => {
-    const state = useUpdater.getState();
-    const lastChecked = state.lastChecked ? new Date(state.lastChecked).getTime() : 0;
-    if (!stopped && state.autoCheck && Date.now() - lastChecked > intervalMs) {
-      void state.checkForUpdates();
-    }
-  });
-
-  const timer = setInterval(() => {
-    void refreshManaged().then(() => {
-      const current = useUpdater.getState();
-      if (current.autoCheck && current.status !== "downloading" && current.status !== "installing") {
-        void current.checkForUpdates();
-      }
-    });
-  }, intervalMs);
-
+  void checkWhenDue();
+  const timer = setInterval(() => { void checkWhenDue(); }, intervalMs);
   return () => {
     stopped = true;
     clearInterval(timer);

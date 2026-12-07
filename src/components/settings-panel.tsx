@@ -10,7 +10,7 @@
  * collapsible sections to avoid cognitive overload.
  */
 import { useState, useCallback, useEffect, useRef, useId } from "react";
-import { tauriInvoke, tauriInvokeSafe } from "@/hooks/use-tauri";
+import { isTauriAvailable, tauriInvoke, tauriInvokeSafe } from "@/hooks/use-tauri";
 import { useAiStore } from "@/stores/ai-store";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { SecurityAuditSection } from "@/components/security-audit-section";
@@ -41,6 +41,7 @@ import { useT } from "@/lib/i18n";
 import { StartupTraySection } from "@/components/startup-tray-section";
 import { ResetSettingsSection } from "@/components/reset-settings-section";
 import { AppLockSection } from "@/components/app-lock-section";
+import { useUpdater } from "@/lib/updater";
 
 // ── Types ──
 
@@ -706,6 +707,39 @@ function NotificationSection() {
 
 // ── Privacy Section ──
 
+function DesktopUpdateControls() {
+  const { status, updateInfo, progress, error, checkForUpdates, downloadAndInstall } = useUpdater();
+  const installing = status === "downloading" || status === "installing";
+
+  return (
+    <div className="space-y-2 ml-6">
+      <button
+        type="button"
+        className="px-2 py-1 rounded border border-border text-sm disabled:opacity-50"
+        disabled={status === "checking" || installing}
+        onClick={() => { void checkForUpdates(); }}
+      >
+        {status === "checking" ? "Checking for updates…" : "Check for updates"}
+      </button>
+      {status === "available" && updateInfo && (
+        <button
+          type="button"
+          className="ml-2 px-2 py-1 rounded border border-border text-sm"
+          onClick={() => { void downloadAndInstall(); }}
+        >
+          Install version {updateInfo.version}
+        </button>
+      )}
+      <div role="status" className="text-xs text-muted-foreground">
+        {status === "up-to-date" && "FileManager is up to date."}
+        {installing && (progress.total > 0 ? `Updating FileManager… ${progress.percent}%` : "Updating FileManager…")}
+        {status === "ready" && "Update installed. Restart FileManager to use the new version."}
+        {error && <p className="text-red-500">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
 function PrivacySection() {
   const [autoUpdate, setAutoUpdate] = useState(true);
   const [crashReport, setCrashReport] = useState(false);
@@ -775,8 +809,9 @@ function PrivacySection() {
         Check for updates automatically
       </label>
       <p className="text-xs text-gray-400 ml-6 -mt-2">
-        When enabled, UFOP checks for new versions on launch. No personal data is sent.
+        When enabled, FileManager checks for new versions on launch and periodically while it is open.
       </p>
+      {isTauriAvailable() && <DesktopUpdateControls />}
 
       <label className="flex items-center gap-2 text-sm cursor-pointer">
         <input
