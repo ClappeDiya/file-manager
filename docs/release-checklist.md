@@ -175,7 +175,16 @@ Before anything is uploaded the script runs `scripts/verify-release.sh --require
 ./scripts/docker-build.sh --push --append-node ssh://arm64-host   # arm64 built natively on another machine
 ```
 
-The web UI stage runs once on the build machine's platform (its output is the same for every architecture); the server is compiled natively for each platform. A foreign platform runs under QEMU (`tonistiigi/binfmt` is installed when the builder lacks it). That is the robust choice because `ufop-server` links GTK/WebKitGTK through the Tauri library, which a cross-compiler would need a complete arm64 sysroot for, but emulation is slow: expect an emulated arm64 release build to take several times as long as a native one (roughly 4–8× on typical hardware; an hour or more from a cold cache). Cargo registry and target caches are kept per architecture (`--mount=type=cache`), so later builds are much faster; `--append-node` with a native arm64 machine avoids emulation entirely.
+Build and scan each architecture locally before publishing. Use `--no-cache` to refresh the signed Fedora updates. The headless builder and runtime share a digest-pinned Fedora 45 base, and the build requires WebKitGTK 4.1 and JavaScriptCoreGTK 4.1 at version 2.54.3 or newer. Scan these images with Grype, which uses Fedora's Bodhi advisories. [Fedora WebKitGTK package](https://packages.fedoraproject.org/pkgs/webkitgtk/webkit2gtk4.1/fedora-45-updates.html) · [Grype OS coverage](https://oss.anchore.com/docs/capabilities/all-os/).
+
+```bash
+docker build --no-cache --platform linux/arm64 -f docker/ufop-server.Dockerfile -t ufop-server:verify-arm64 .
+docker build --no-cache --platform linux/amd64 -f docker/ufop-server.Dockerfile -t ufop-server:verify-amd64 .
+grype docker:ufop-server:verify-arm64 --fail-on high
+grype docker:ufop-server:verify-amd64 --fail-on high
+```
+
+The web UI builds on the builder's architecture and its output works on both targets. The server builds in the target's userspace so that GTK and WebKitGTK resolve against the target libraries. Prefer a native build node for each architecture and use `--append-node` for the other node. An Apple Silicon builder with Rosetta registered can also build AMD64. If QEMU fails at `rustc -vV`, switch to a native AMD64 node or a builder with Rosetta. Cargo registry and target caches are kept per architecture. [Rust QEMU issue](https://github.com/rust-lang/rust/issues/147026).
 
 - [ ] `docker buildx imagetools inspect ghcr.io/clappediya/ufop-server:v<version>` lists `linux/amd64` and `linux/arm64`
 - [ ] `docker run --rm --platform linux/arm64 ghcr.io/clappediya/ufop-server:v<version> --version` prints the version

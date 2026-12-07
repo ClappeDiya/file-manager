@@ -7,3 +7,6 @@ dist
 marketing/**
 !marketing/package.json
 releases-proxy
+
+# The headless web build excludes desktop test fixtures, including tests of marketing routes.
+src/__tests__
