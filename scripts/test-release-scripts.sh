@@ -105,6 +105,10 @@ expect_contains "Dockerfile requires patched WebKitGTK and JavaScriptCore" "$doc
 expect_contains "Dockerfile preserves the headless container identity" "$dockerfile" \
   'groupadd --system --gid 997 ufop' '--uid 10001 --gid ufop'
 
+echo "==> marketing health check"
+expect_contains "marketing health check uses Node from the runtime image" "$(cat docker-compose.ghcr.yml)" \
+  "test: [\"CMD\", \"node\", \"-e\", \"fetch('http://127.0.0.1:3002/')"
+
 echo "==> packaging"
 if [[ -x cli/target/debug/ufop ]]; then
   mkdir -p "$T/bin"
