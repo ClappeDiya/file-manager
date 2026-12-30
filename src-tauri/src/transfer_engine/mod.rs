@@ -1053,6 +1053,23 @@ impl TransferManager {
         *self.conflict_policy.read().await
     }
 
+    // Both retry paths hold the jobs write lock for the entire transition.
+    fn requeue_failed(job: &mut TransferJob, max_retries: u32) -> bool {
+        if job.external || job.status != TransferStatus::Failed || job.retry_count >= max_retries {
+            return false;
+        }
+        job.retry_count += 1;
+        job.status = TransferStatus::Queued;
+        job.error_message = None;
+        job.transferred_bytes = 0;
+        job.speed_bps = 0;
+        job.eta_seconds = None;
+        job.source_checksum = None;
+        job.dest_checksum = None;
+        job.updated_at = Utc::now();
+        true
+    }
+
     pub async fn increment_retry(&self, job_id: Uuid) -> Result<bool, AppError> {
         let policy = self.retry_policy.read().await.clone();
         let mut map = self.jobs.write().await;
@@ -1063,18 +1080,13 @@ impl TransferManager {
         if job.external {
             return Err(external_only("retried"));
         }
-        job.retry_count += 1;
-        let can_retry = job.retry_count <= policy.max_retries;
-        if can_retry {
-            job.status = TransferStatus::Queued;
-            job.error_message = None;
-            job.transferred_bytes = 0;
-            job.speed_bps = 0;
-            job.eta_seconds = None;
-            job.source_checksum = None;
-            job.dest_checksum = None;
+        if job.status != TransferStatus::Failed {
+            return Err(AppError::Transfer {
+                message: "This transfer is no longer failed.".into(),
+                advice: "Check the latest status in the transfer queue.".into(),
+            });
         }
-        job.updated_at = Utc::now();
+        let can_retry = Self::requeue_failed(job, policy.max_retries);
         drop(map);
         if can_retry {
             // A cancelled/failed job's control may still carry stale flags.
@@ -1106,16 +1118,7 @@ impl TransferManager {
         let mut map = self.jobs.write().await;
         let mut requeued = Vec::new();
         for job in map.values_mut() {
-            if job.status == TransferStatus::Failed && !job.external && job.retry_count < policy.max_retries {
-                job.status = TransferStatus::Queued;
-                job.error_message = None;
-                job.transferred_bytes = 0;
-                job.speed_bps = 0;
-                job.eta_seconds = None;
-                job.source_checksum = None;
-                job.dest_checksum = None;
-                job.retry_count += 1;
-                job.updated_at = Utc::now();
+            if Self::requeue_failed(job, policy.max_retries) {
                 requeued.push(job.id);
             }
         }
@@ -1524,6 +1527,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transfer_review_stale_retry_preserves_job_and_budget() {
+        let mgr = TransferManager::new();
+        let job = mgr.enqueue("/src", "/dst", 1000).await.unwrap();
+        mgr.fail_job(job.id, "error").await.unwrap();
+        assert!(mgr.increment_retry(job.id).await.unwrap());
+        assert!(mgr.increment_retry(job.id).await.is_err());
+        mgr.complete_job(job.id).await.unwrap();
+        assert!(mgr.increment_retry(job.id).await.is_err());
+        let done = mgr.get_job(job.id).await.unwrap().unwrap();
+        assert_eq!(done.status, TransferStatus::Completed);
+        assert_eq!(done.retry_count, 1);
+    }
+
+    #[tokio::test]
     async fn test_retry_with_backoff() {
         let mgr = TransferManager::new();
         let job = mgr.enqueue("/src", "/dst", 1000).await.unwrap();
@@ -1553,6 +1570,7 @@ mod tests {
         mgr.fail_job(job.id, "error4").await.unwrap();
         let can_retry = mgr.increment_retry(job.id).await.unwrap();
         assert!(!can_retry);
+        assert_eq!(mgr.get_job(job.id).await.unwrap().unwrap().retry_count, 3);
     }
 
     #[tokio::test]

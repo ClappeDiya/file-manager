@@ -4,6 +4,7 @@ import {
   useTransferWorkspace,
   type WorkspaceJob,
 } from "@/stores/transfer-workspace-store";
+import { isFinished } from "@/lib/transfer-progress";
 import { dispatchRefresh } from "@/lib/refresh-affected";
 import { errorText } from "@/lib/error-text";
 
@@ -22,7 +23,7 @@ export function useTransferPolling() {
         if (!stopped) {
           const changed = current.filter(
             (j) =>
-              ["completed", "failed", "cancelled"].includes(j.status) &&
+              isFinished(j.status) &&
               previous.get(j.id) !== j.status,
           );
           if (changed.length)

@@ -132,7 +132,7 @@ export function GridPager({
   pageIndex: number;
   pageSize: TablePageSize;
   onPage: (i: number) => void;
-  onPageSize: (s: TablePageSize) => void;
+  onPageSize?: (s: TablePageSize) => void;
   label: string;
 }) {
   const size = pageSize === "all" ? Math.max(total, 1) : pageSize;
@@ -143,7 +143,7 @@ export function GridPager({
     "px-1.5 rounded border border-[var(--color-border)] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[var(--color-focus-ring)]";
   return (
     <nav aria-label={`${label} pages`} className="flex flex-wrap items-center gap-2 text-[11px] text-[color:var(--color-text-secondary)]" data-testid="grid-pager">
-      <label className="flex items-center gap-1">
+      {onPageSize && <label className="flex items-center gap-1">
         Rows per page
         <select
           className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1"
@@ -157,7 +157,7 @@ export function GridPager({
             </option>
           ))}
         </select>
-      </label>
+      </label>}
       <span aria-live="polite" data-testid="grid-range">
         {from}–{to} of {total.toLocaleString()}
       </span>

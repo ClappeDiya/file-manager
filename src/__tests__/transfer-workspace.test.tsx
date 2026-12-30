@@ -140,12 +140,12 @@ describe("truthful transfer results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save report" }));
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith(
-        "write_text_file_full",
+        "save_transfer_report",
         expect.objectContaining({ path: "/reports/transfer.json" }),
       ),
     );
     const content = JSON.parse(
-      invoke.mock.calls.find(([cmd]) => cmd === "write_text_file_full")![1]
+      invoke.mock.calls.find(([cmd]) => cmd === "save_transfer_report")![1]
         .content,
     );
     expect(content.result.successPercent).toBe(50);
@@ -161,7 +161,9 @@ describe("truthful transfer results", () => {
     expect(
       screen.queryByText("Report saved to /reports/transfer.json"),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Individual file results" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("list", { name: "Individual file results" }),
+    ).not.toBeInTheDocument();
   });
   it("shows stale status explicitly instead of claiming a fresh success", () => {
     useTransferWorkspace.getState().add(session([job("a", "completed", 100)]));
@@ -280,7 +282,10 @@ describe("truthful transfer results", () => {
         await vi.advanceTimersByTimeAsync(500);
       });
       expect(refresh).toHaveBeenCalledOnce();
-      invoke.mockResolvedValue([job("a", "completed", 100), job("cancelled", "cancelled", 30)]);
+      invoke.mockResolvedValue([
+        job("a", "completed", 100),
+        job("cancelled", "cancelled", 30),
+      ]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
@@ -339,5 +344,221 @@ describe("dashboard navigation and focus", () => {
     expect(screen.getByRole("textbox", { name: "Second" })).toHaveFocus();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(close).toHaveBeenCalledWith("after");
+  });
+});
+describe("reviewing a transfer", () => {
+  const show = (jobs: WorkspaceJob[], error: string | null = null) =>
+    render(
+      <TransferWorkspace jobs={jobs} error={error} onNewTransfer={vi.fn()} />,
+    );
+  const click = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+
+  it("does not round partial success up to 100% or count an unknown file as finished", () => {
+    const done = Array.from({ length: 200 }, (_, i) =>
+      job(String(i), "completed", 100),
+    );
+    expect(
+      transferSummary([...done, job("lost", "failed")]).successPercent,
+    ).toBe(99);
+    expect(
+      transferSummary([...done, job("pending", "active", 0, 0)]).percent,
+    ).toBeNull();
+    expect(transferSummary([job("lost", "failed", 0, 0)]).percent).toBeNull();
+    expect(transferSummary([job("empty", "completed", 0, 0)]).percent).toBe(
+      100,
+    );
+  });
+
+  it("describes server-only moves without inventing a folder or byte transfer", () => {
+    useTransferWorkspace
+      .getState()
+      .add({ ...session([]), mode: "move", movedCount: 3, foldersCreated: 0 });
+    show([]);
+    expect(screen.getByText(/3 items moved on the server/)).toBeVisible();
+    expect(
+      screen.queryByText(/Folders ready|0 of 0|Calculating size/),
+    ).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("shows the active file and only its own ETA while progress is live", () => {
+    const jobs = [
+      { ...job("movie.mkv", "active", 42), speed_bps: 2, eta_seconds: 29 },
+      job("other", "queued"),
+    ];
+    const view = show(jobs);
+    expect(screen.getByText(/movie.mkv/)).toBeVisible();
+    expect(screen.getByText(/29s remaining/)).toBeVisible();
+    view.rerender(
+      <TransferWorkspace jobs={jobs} error="Offline" onNewTransfer={vi.fn()} />,
+    );
+    expect(screen.queryByText(/remaining|B\/s/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+
+  it("distinguishes checksum mismatches from missing evidence, in the display and report", async () => {
+    const jobs = [
+      {
+        ...job("bad", "completed", 100),
+        source_checksum: "abc",
+        dest_checksum: "def",
+      },
+      job("unknown", "completed", 100),
+    ];
+    show(jobs);
+    expect(screen.getByRole("status")).toHaveTextContent(/checksum mismatch/i);
+    expect(
+      screen.getByText(/1 completed without checksum evidence/),
+    ).toBeVisible();
+    click("File results");
+    expect(screen.getByText(/Checksums differ/)).toBeVisible();
+    click("Save report");
+    await waitFor(() => expect(invoke).toHaveBeenCalled());
+    expect(JSON.parse(invoke.mock.calls[0][1].content).result).toMatchObject({
+      mismatched: 1,
+      verified: 0,
+    });
+  });
+
+  it("pages long results, searches paths and errors, and narrows attention without truncating exports", async () => {
+    const jobs = [
+      ...Array.from({ length: 1000 }, (_, i) =>
+        job(String(i), "completed", 100),
+      ),
+      { ...job("last", "failed"), error_message: "Disk full" },
+      { ...job("warning", "completed", 100), error_message: "Original kept" },
+      job("cancelled", "cancelled"),
+    ];
+    show(jobs);
+    click("File results");
+    expect(screen.getAllByRole("listitem")).toHaveLength(50);
+    click("Last page");
+    expect(screen.getByText("Disk full")).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Needs attention/ }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    const search = screen.getByRole("searchbox");
+    for (const value of ["DISK", "/destination/last", "source/last"]) {
+      fireEvent.change(search, { target: { value } });
+      expect(screen.getAllByRole("listitem")).toHaveLength(1);
+      expect(screen.getByText("Disk full")).toBeVisible();
+    }
+    click("Save report");
+    await waitFor(() => expect(invoke).toHaveBeenCalled());
+    expect(JSON.parse(invoke.mock.calls[0][1].content).jobs).toHaveLength(
+      jobs.length,
+    );
+    fireEvent.change(search, { target: { value: "no such file" } });
+    expect(screen.getByText(/No matching files/)).toBeVisible();
+  });
+
+  it("retries a single eligible file and never submits stale or connector jobs", async () => {
+    const jobs = [
+      job("first", "failed"),
+      job("second", "failed"),
+      { ...job("remote", "failed"), external: true },
+    ];
+    useTransferWorkspace
+      .getState()
+      .add(session([...jobs, job("expired", "failed")]));
+    useTransferWorkspace.getState().updateJobs(jobs);
+    show(jobs);
+    click("File results");
+    expect(screen.getAllByRole("button", { name: /^Retry file/ })).toHaveLength(
+      2,
+    );
+    click("Retry file /source/second");
+    await waitFor(() =>
+      expect(invoke.mock.calls).toEqual([
+        ["retry_transfer", { jobId: "second" }],
+      ]),
+    );
+  });
+
+  it("continues after retry refusal and keeps the error tied to the selected report", async () => {
+    const jobs = [
+      job("a", "failed"),
+      job("b", "failed"),
+      { ...job("c", "failed"), external: true },
+    ];
+    invoke.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    useTransferWorkspace.getState().add(session(jobs));
+    show(jobs);
+    click("Retry failed");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /1 of 2.*\/source\/a.*retry limit/i,
+    );
+    expect(invoke.mock.calls).toEqual([
+      ["retry_transfer", { jobId: "a" }],
+      ["retry_transfer", { jobId: "b" }],
+    ]);
+    act(() => useTransferWorkspace.getState().select(null));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears earlier report success if a later save fails", async () => {
+    invoke
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({
+        message: "Could not save",
+        advice: "Check the disk",
+      });
+    show([job("one", "completed", 100)]);
+    click("Save report");
+    expect(await screen.findByText(/Report saved to/)).toBeVisible();
+    click("Save report");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Check the disk",
+    );
+    expect(screen.queryByText(/Report saved to/)).toBeNull();
+  });
+
+  it("waits for a live poll before offering actions on restored jobs", async () => {
+    const jobs = [job("a", "failed"), job("b", "paused")];
+    useTransferWorkspace.getState().add(session(jobs));
+    await useTransferWorkspace.persist.rehydrate();
+    show([]);
+    expect(screen.queryByRole("button", { name: "Retry failed" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    act(() => useTransferWorkspace.getState().updateJobs(jobs));
+    expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry failed" })).toBeVisible();
+  });
+
+  it("keeps unchanged snapshots out of storage and still records late evidence", () => {
+    const jobs = [job("a", "completed", 100)];
+    const store = useTransferWorkspace.getState();
+    store.add(session(jobs));
+    store.updateJobs(jobs);
+    const write = vi.spyOn(localStorage, "setItem");
+    try {
+      store.updateJobs([{ ...jobs[0] }]);
+      expect(write).not.toHaveBeenCalled();
+      store.updateJobs([
+        { ...jobs[0], source_checksum: "abc", dest_checksum: "abc" },
+      ]);
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("keeps accepted work visible when the session exceeds storage quota", () => {
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    try {
+      const store = useTransferWorkspace.getState();
+      store.add(session([job("a")]));
+      store.updateJobs([job("a", "active", 75)]);
+      show([]);
+      expect(screen.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "75",
+      );
+      expect(screen.getByText(/Save report.*before closing/)).toBeVisible();
+    } finally {
+      write.mockRestore();
+    }
   });
 });

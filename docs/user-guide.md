@@ -223,7 +223,11 @@ Choose **New transfer**, review the source, destination and Copy/Move effect, th
 
 The report below the folder panes remains visible when you change sections. **% transferred** measures bytes reported by the engine. **% file success** measures completed files divided by all queued files, including failed and cancelled files. These are different measures: a finished attempt can have a success rate below 100%. A checksum-verified count requires matching source and destination hashes, rather than a requested verification setting. Remote services may report progress only as each file completes and may not supply checksum evidence.
 
-Use **File results** for individual paths and errors, **Retry failed** after correcting a problem, and **Save report** for a JSON record of the selected transfer. Saved reports are historical outcomes, not a new check of today's destination contents. Queue controls and bandwidth settings remain available from **Transfers**. Browser views without the desktop connection show a connection requirement instead of fabricated folder contents.
+The time remaining applies to the active file shown. While a file size is unknown, the workspace withholds the overall byte percentage. Folder creation and server-side moves can finish without transferring any file bytes.
+
+Open **File results** to search by path, status or error. **Needs attention** narrows the list to problems such as failures, cancellations, warnings and checksum mismatches. If checksums differ, check the destination before using that file. After correcting a problem, use **Retry** beside one file or **Retry failed** for every eligible failure in the selected transfer or queue. Search and page selection only change what you see.
+
+**Save report** exports the entire selected transfer or queue as JSON (up to 256 MiB). If local history is full, save the report before closing. Saved reports show outcomes at the time of export. They do not recheck destination files. Queue controls and bandwidth settings remain available from **Transfers**. Browser views without the desktop connection show a connection requirement instead of fabricated folder contents.
 
 ### Transfer Queue
 
