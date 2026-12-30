@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Installer downloads from the website's own server**: filemanager.clappe.com/download lists the installers in `/opt/filemanager/downloads` (served by the releases NGINX with resumable byte ranges), with format, size, SHA-256, version and an estimated time on a slow link, the visitor's platform first, and a message when a download starts; GitHub release assets remain the fallback. `scripts/publish-downloads.sh` verifies and publishes a version atomically. The page now says that the Windows and macOS builds are not yet code-signed, and the Linux requirement is glibc 2.35+.
 - A searchable **All features** directory, grouped by task, with direct links to desktop tools, settings and all 18 guided workflows. It stays visible in both sidebar layouts.
 - Sidebar layout previews with **Apply sidebar layout**, Cancel, persistent Basic/Advanced navigation, and an accessible saved confirmation. Advanced adds labeled Automation & AI, Security & Sharing, and Tools & Diagnostics groups.
 - Missing-rclone recovery offers in-app setup, verified managed installation in either layout, retry, and expandable technical details.

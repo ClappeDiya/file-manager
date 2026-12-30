@@ -11,6 +11,7 @@
 #   - release-checksums.sh with a throwaway OpenSSL Ed25519 key (minisign format)
 #     and a throwaway GPG key, then verify-release.sh (OpenSSL path and, when
 #     built, `ufop verify-release`), including tamper detection
+#   - publish-downloads.sh into local folders and through a stand-in ssh
 #
 # Usage: ./scripts/test-release-scripts.sh     (exit 0 = all passed)
 
@@ -87,6 +88,11 @@ code=$?
 if [[ $code -eq 0 ]]; then ok "dry run exits 0"; else bad "dry run exit $code"; fi
 expect_contains "dry run commands" "$out" "+ pnpm tauri build --target x86_64-unknown-linux-gnu" "+ packaging/linux/package-cli.sh --version 9.8.7" "+ scripts/release-checksums.sh --dir release-artifacts/v9.8.7"
 if [[ ! -d release-artifacts/v9.8.7 ]]; then ok "dry run stages nothing"; else bad "dry run created release-artifacts/v9.8.7"; rm -rf release-artifacts/v9.8.7; fi
+out="$(UFOP_RELEASE_HOST_OS=macos UFOP_RELEASE_HOST_ARCH=arm64 TAURI_SIGNING_PRIVATE_KEY=x scripts/release-local.sh --version 9.8.7 --target universal-apple-darwin --dry-run --no-publish --no-cli 2>&1)"
+server=src-tauri/target/universal-apple-darwin/release/ufop-server
+expect_contains "universal build lipos ufop-server before Tauri bundles" "${out%%+ pnpm tauri build --target universal-apple-darwin*}" \
+  "--bin ufop-server --target aarch64-apple-darwin" "--bin ufop-server --target x86_64-apple-darwin" "+ lipo -create -output $server "
+expect_contains "universal build still runs Tauri" "$out" "+ pnpm tauri build --target universal-apple-darwin"
 out="$(UFOP_RELEASE_HOST_OS=windows TAURI_SIGNING_PRIVATE_KEY=x WINDOWS_SIGN_CERT_THUMBPRINT=AB scripts/release-local.sh --version 9.8.7 --dry-run --no-publish 2>&1)"
 expect_contains "windows dry run signs via signCommand" "$out" "signCommand" "sign.ps1 target/release-cli/x86_64-pc-windows-msvc/ufop.exe" "generate-manifest.sh --version 9.8.7"
 out="$(UFOP_RELEASE_HOST_OS=linux UFOP_RELEASE_HOST_ARCH=x86_64 TAURI_SIGNING_PRIVATE_KEY=x scripts/release-local.sh --version 9.8.7 --no-publish 2>&1)"
@@ -250,6 +256,104 @@ if pnpm exec tauri signer generate --ci --password '' --write-keys "$T/updater.k
 else
   bad "Tauri updater fixture signing"
 fi
+
+echo "==> publish-downloads.sh"
+PUB="$T/publish src"
+mkdir -p "$PUB" "$T/fakebin"
+for suffix in universal.dmg x64-setup.exe x64.msi amd64.AppImage amd64.deb amd64.rpm arm64.AppImage arm64.deb arm64.rpm; do
+  printf '%s fixture' "$suffix" > "$PUB/FileManager-9.8.7-$suffix"
+done
+exe="FileManager-9.8.7-x64-setup.exe"
+publish() { scripts/publish-downloads.sh --dir "$PUB" --version 9.8.7 "$@" 2>&1; }
+
+out="$(publish --local-root "$T/dry" --dry-run)"
+expect_contains "publish dry run shows the manifest" "$out" '"version": "9.8.7"' "v9.8.7/$exe" "Dry run"
+if [[ ! -e "$T/dry" ]]; then ok "publish dry run writes nothing"; else bad "publish dry run wrote $T/dry"; fi
+
+mv "$PUB/$exe" "$T/held"
+out="$(publish --local-root "$T/site")"
+if [[ $? -ne 0 && "$out" == *"missing installers: $exe"* && ! -e "$T/site" ]]; then ok "publish requires all nine installers"; else bad "publish with a missing installer: $out"; fi
+mv "$T/held" "$PUB/$exe"
+: > "$PUB/notes.txt"
+out="$(publish --local-root "$T/site")"
+if [[ $? -ne 0 && "$out" == *'unexpected files'*'notes.txt'* && ! -e "$T/site" ]]; then ok "publish refuses unexpected files"; else bad "publish with an unexpected file: $out"; fi
+rm "$PUB/notes.txt"
+
+# A partial file and a temporary file left by an interrupted upload.
+mkdir -p "$T/site/.incoming/v9.8.7"
+printf 'x6' > "$T/site/.incoming/v9.8.7/$exe"
+printf 'junk' > "$T/site/.incoming/v9.8.7/.$exe.Ab12Cd"
+if publish --local-root "$T/site" >/dev/null; then ok "publish to a local folder"; else bad "publish to a local folder"; fi
+if cmp -s "$PUB/$exe" "$T/site/v9.8.7/$exe" && [[ ! -e "$T/site/.incoming" && "$(ls -A "$T/site/v9.8.7" | wc -l | tr -d ' ')" -eq 9 ]]; then
+  ok "publish finishes an interrupted upload and drops its leftovers"
+else
+  bad "publish left a partial upload behind"
+fi
+sha="$(sha256sum "$PUB/$exe" | cut -d' ' -f1)"
+size="$(wc -c < "$PUB/$exe" | tr -d ' ')"
+expect_contains "downloads.json has sizes and checksums of the files" "$(cat "$T/site/downloads.json")" \
+  "{\"name\": \"$exe\", \"size\": $size, \"sha256\": \"$sha\", \"path\": \"v9.8.7/$exe\"}"
+if [[ "$(grep -c '"sha256"' "$T/site/downloads.json")" -eq 9 ]] && python3 -m json.tool "$T/site/downloads.json" >/dev/null; then ok "downloads.json lists nine installers"; else bad "downloads.json content"; fi
+
+if publish --local-root "$T/site" >/dev/null; then ok "publishing the same files again succeeds"; else bad "identical republish"; fi
+cp "$T/site/downloads.json" "$T/manifest.before"
+printf 'other build' > "$PUB/$exe"
+out="$(publish --local-root "$T/site")"
+if [[ $? -ne 0 && "$out" == *'already published with different content'* ]] &&
+  cmp -s "$T/site/downloads.json" "$T/manifest.before" && [[ "$(cat "$T/site/v9.8.7/$exe")" == 'x64-setup.exe fixture' ]]; then
+  ok "a published version is never overwritten"
+else
+  bad "publish overwrote a published version: $out"
+fi
+printf 'x64-setup.exe fixture' > "$PUB/$exe"
+
+(cd "$PUB" && sha256sum FileManager-* > SHA256SUMS && printf 'signature' > SHA256SUMS.minisig)
+if publish --local-root "$T/signed" >/dev/null && [[ -f "$T/signed/v9.8.7/SHA256SUMS.minisig" ]]; then
+  ok "publish uploads SHA256SUMS and its signature"
+else
+  bad "publish with SHA256SUMS"
+fi
+printf 'rebuilt' > "$PUB/$exe"
+out="$(publish --local-root "$T/stale")"
+if [[ $? -ne 0 && "$out" == *"SHA256SUMS does not match $exe"* && ! -e "$T/stale" ]]; then ok "publish refuses a stale SHA256SUMS"; else bad "stale SHA256SUMS: $out"; fi
+printf 'x64-setup.exe fixture' > "$PUB/$exe"
+rm "$PUB/SHA256SUMS" "$PUB/SHA256SUMS.minisig"
+
+# The server path, with ssh replaced by a script that runs the command here.
+cat > "$T/fakebin/ssh" <<'FAKE_SSH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_SSH_LOG"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -F|-i|-p|-o|-l) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift
+# Drop the first upload, as a lost connection would.
+if [[ "$1" == rsync && ! -e "$FAKE_SSH_LOG.dropped" ]]; then
+  : > "$FAKE_SSH_LOG.dropped"
+  exit 255
+fi
+exec bash -c "$*"
+FAKE_SSH
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/fakebin/sleep"
+chmod +x "$T/fakebin/ssh" "$T/fakebin/sleep"
+remote_publish() {
+  FAKE_SSH_LOG="$T/ssh.log" PATH="$T/fakebin:$PATH" DEPLOY_SSH_ALIAS=testhost DEPLOY_SSH_CONFIG="$T/ssh config" \
+    REMOTE_DIR="$T/remote" DEPLOY_SUDO_PASSWORD=never-print-this publish "$@"
+}
+out="$(remote_publish)"
+if [[ $? -eq 0 && -f "$T/remote/downloads/downloads.json" ]] && cmp -s "$PUB/$exe" "$T/remote/downloads/v9.8.7/$exe"; then
+  ok "publish over ssh retries an interrupted upload"
+else
+  bad "publish over ssh: $out"
+fi
+expect_contains "publish uses the ssh config file and host alias" "$(cat "$T/ssh.log")" "-F $T/ssh config " " testhost "
+if [[ "$out$(cat "$T/ssh.log")" != *never-print-this* ]]; then ok "publish never prints or sends the sudo password"; else bad "publish exposed a secret"; fi
+out="$(remote_publish --dry-run)"
+expect_contains "remote dry run names the destination" "$out" "testhost:$T/remote/downloads/v9.8.7/"
 
 echo "==> $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

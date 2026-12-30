@@ -45,7 +45,7 @@ digest = "0.10"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 crc32fast = "1"
 # PAC proxy files.
-rquickjs = { version = "0.9", features = ["parallel"] }
+rquickjs = { version = "0.15", features = ["parallel"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 ring = "0.17"
 # Platform-specific low-level I/O
@@ -123,6 +123,9 @@ custom-protocol = ["tauri/custom-protocol"]
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
+# libssh2 needs OpenSSL; macOS ships none, so build it in rather than linking
+# Homebrew's dylibs (absent on users' Macs and single-architecture).
+ssh2 = { version = "0.9", features = ["vendored-openssl"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

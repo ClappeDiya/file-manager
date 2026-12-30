@@ -416,6 +416,16 @@ for target in "${TARGETS[@]}"; do
   echo "  - $target"
   ensure_rust_targets "$target"
   case "$target" in
+    universal-apple-darwin)
+      # Tauri lipos only the main binary, but bundles every binary of the
+      # package: the universal ufop-server has to exist before it bundles.
+      for a in aarch64-apple-darwin x86_64-apple-darwin; do
+        run cargo build --release --manifest-path src-tauri/Cargo.toml --bin ufop-server --target "$a"
+      done
+      run mkdir -p src-tauri/target/universal-apple-darwin/release
+      run lipo -create -output src-tauri/target/universal-apple-darwin/release/ufop-server src-tauri/target/aarch64-apple-darwin/release/ufop-server src-tauri/target/x86_64-apple-darwin/release/ufop-server
+      run pnpm tauri build --target "$target"
+      ;;
     *windows*)
       tauri_args=(tauri build --target "$target")
       if [[ "$HOST_OS" != windows ]]; then

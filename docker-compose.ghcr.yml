@@ -33,6 +33,11 @@ services:
       NEXT_PUBLIC_GITHUB_REPO: ClappeDiya/file-manager
       # Optional — set in .env.production to forward waitlist signups
       WAITLIST_WEBHOOK_URL: ${WAITLIST_WEBHOOK_URL:-}
+      # Read on each request of the download page.
+      DOWNLOADS_MANIFEST_PATH: /srv/downloads/downloads.json
+    volumes:
+      # The folder, not the file: downloads.json is replaced by rename.
+      - ./downloads:/srv/downloads:ro
     expose:
       - "3002"
     healthcheck:
@@ -62,7 +67,8 @@ services:
       - dokploy-network
 
   releases-proxy:
-    # NGINX 302-redirects asset requests to the matching path on
+    # NGINX serves filemanager.clappe.com/downloads/ from ./downloads and
+    # 302-redirects asset requests to the matching path on
     # GitHub Releases. Tauri's updater hits releases.filemanager.clappe.com
     # for latest.json and platform binaries — it follows the redirect to
     # github.com/ClappeDiya/file-manager/releases/latest/download/<path>.
@@ -70,11 +76,13 @@ services:
     image: cgr.dev/chainguard/nginx:latest-dev@sha256:cbf9ad5bd214f3e73887c40bfeb43d932fc2d76add1c2d4efdd9a2ef9b2c579f
     container_name: filemanager-releases-proxy
     restart: unless-stopped
-    mem_limit: 64m
+    # Room for socket buffers and file cache while installers are downloading.
+    mem_limit: 128m
     mem_reservation: 16m
     cpus: 0.25
     volumes:
       - ./releases-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./downloads:/srv/downloads:ro
     expose:
       - "8080"
     healthcheck:
@@ -100,6 +108,14 @@ services:
       - "traefik.http.routers.filemanager-releases-https.tls=true"
       - "traefik.http.routers.filemanager-releases-https.tls.certresolver=letsencrypt"
       - "traefik.http.services.filemanager-releases.loadbalancer.server.port=8080"
+      # Installers on the site itself; outranks the marketing router (100).
+      # HTTP is already redirected by filemanager-marketing-http.
+      - "traefik.http.routers.filemanager-downloads-https.rule=(Host(`filemanager.clappe.com`) || Host(`www.filemanager.clappe.com`) || Host(`docs.filemanager.clappe.com`)) && PathPrefix(`/downloads/`)"
+      - "traefik.http.routers.filemanager-downloads-https.entrypoints=websecure"
+      - "traefik.http.routers.filemanager-downloads-https.priority=200"
+      - "traefik.http.routers.filemanager-downloads-https.service=filemanager-releases"
+      - "traefik.http.routers.filemanager-downloads-https.tls=true"
+      - "traefik.http.routers.filemanager-downloads-https.tls.certresolver=letsencrypt"
     networks:
       - dokploy-network
 

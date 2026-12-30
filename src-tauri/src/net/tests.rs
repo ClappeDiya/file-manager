@@ -70,6 +70,40 @@ fn pac_time_helpers_run() {
     assert_eq!(p.find("http://x/", "x").as_deref(), Some("http://a:1"));
 }
 
+/// PAC scripts may come from the network, so their resources are bounded.
+#[test]
+fn pac_memory_limit() {
+    let p = pac::PacScript::from_source(
+        r#"function FindProxyForURL(u,h){ var a = []; for (var i = 0; i < +h; i++) a.push(new ArrayBuffer(1048576)); return "PROXY a:" + a.length; }"#,
+    )
+    .unwrap();
+    assert_eq!(p.eval("http://x/", "8").unwrap(), "PROXY a:8");
+    let err = p.eval("http://x/", "64").unwrap_err();
+    assert!(err.starts_with("FindProxyForURL failed"), "{err}");
+    // The runtime stays usable afterwards.
+    assert_eq!(p.eval("http://x/", "8").unwrap(), "PROXY a:8");
+}
+
+#[test]
+fn pac_stack_limit() {
+    let p = pac::PacScript::from_source(
+        r#"function d(n){ return n == 0 ? 0 : 1 + d(n - 1); }
+           function FindProxyForURL(u,h){ return "PROXY a:" + d(+h); }"#,
+    )
+    .unwrap();
+    // Requests run on other threads than the one that loaded the script.
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            assert_eq!(p.eval("http://x/", "50").unwrap(), "PROXY a:50");
+            let err = p.eval("http://x/", "1000000").unwrap_err();
+            assert!(err.contains("stack"), "{err}");
+            assert_eq!(p.eval("http://x/", "50").unwrap(), "PROXY a:50");
+        })
+        .join()
+        .unwrap();
+    });
+}
+
 /// Mode resolution; one test since the active settings are process-wide.
 #[tokio::test]
 async fn modes_resolve_and_carry_credentials() {

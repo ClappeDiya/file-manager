@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default strings of tauri-bundler 2.11.0; prepare.py fills in the name. -->
+<WixLocalization Culture="en-US" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+    <String Id="TauriLanguage">1033</String>
+    <String Id="TauriCodepage">1252</String>
+    <String Id="LaunchApp">Launch @PRODUCT_NAME@</String>
+    <String Id="DowngradeErrorMessage">A newer version of @PRODUCT_NAME@ is already installed.</String>
+    <String Id="PathEnvVarFeature">Add the install location of the @PRODUCT_NAME@ executable to the PATH system environment variable. This allows the @PRODUCT_NAME@ executable to be called from any location.</String>
+    <String Id="InstallAppFeature">Installs @PRODUCT_NAME@.</String>
+</WixLocalization>
