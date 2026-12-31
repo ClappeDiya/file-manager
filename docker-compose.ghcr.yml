@@ -112,7 +112,9 @@ services:
       # HTTP is already redirected by filemanager-marketing-http.
       - "traefik.http.routers.filemanager-downloads-https.rule=(Host(`filemanager.clappe.com`) || Host(`www.filemanager.clappe.com`) || Host(`docs.filemanager.clappe.com`)) && PathPrefix(`/downloads/`)"
       - "traefik.http.routers.filemanager-downloads-https.entrypoints=websecure"
-      - "traefik.http.routers.filemanager-downloads-https.priority=200"
+      # Above 200: the Matomo proxy on this server has a router for the same hosts
+      # at 200, and Traefik may pick either of two equal priorities on a reload.
+      - "traefik.http.routers.filemanager-downloads-https.priority=300"
       - "traefik.http.routers.filemanager-downloads-https.service=filemanager-releases"
       - "traefik.http.routers.filemanager-downloads-https.tls=true"
       - "traefik.http.routers.filemanager-downloads-https.tls.certresolver=letsencrypt"
