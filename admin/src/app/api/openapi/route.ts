@@ -11,7 +11,7 @@ const openApiSpec = {
   info: {
     title: 'UFOP Admin API',
     description: 'Unified File Operations Platform - REST API for administration, transfers, sync, and governance.',
-    version: '0.1.0',
+    version: '0.1.1',
     contact: {
       name: 'UFOP Team',
     },

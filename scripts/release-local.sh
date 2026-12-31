@@ -412,6 +412,34 @@ build_cli() {
   esac
 }
 
+# Tauri notarizes and staples the .app only. Do the same for the DMG that
+# carries it, before it is staged and checksummed.
+notary_args() {
+  if [[ -n "${APPLE_API_ISSUER:-}" && -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_PATH:-}" ]]; then
+    NOTARY_ARGS=(--issuer "$APPLE_API_ISSUER" --key-id "$APPLE_API_KEY" --key "$APPLE_API_KEY_PATH")
+  elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+    NOTARY_ARGS=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+  else
+    return 1
+  fi
+}
+notarize_dmg() {
+  local dir="src-tauri/target/$1/release/bundle/dmg" dmg
+  [[ -n "${APPLE_SIGNING_IDENTITY:-}" && "$APPLE_SIGNING_IDENTITY" != - ]] || return 0
+  notary_args || return 0
+  if [[ "$DRY_RUN" == true ]]; then
+    echo "+ xcrun notarytool submit $dir/*.dmg --wait && xcrun stapler staple $dir/*.dmg"
+    return 0
+  fi
+  while IFS= read -r -d '' dmg; do
+    # Not through run(): it would print the credentials.
+    echo "+ notarize and staple $dmg"
+    xcrun notarytool submit "$dmg" "${NOTARY_ARGS[@]}" --wait
+    # Fails unless Apple accepted the DMG.
+    xcrun stapler staple "$dmg"
+  done < <(find "$dir" -type f -name '*.dmg' -newer "$build_marker" -print0)
+}
+
 for target in "${TARGETS[@]}"; do
   echo "  - $target"
   ensure_rust_targets "$target"
@@ -425,6 +453,7 @@ for target in "${TARGETS[@]}"; do
       run mkdir -p src-tauri/target/universal-apple-darwin/release
       run lipo -create -output src-tauri/target/universal-apple-darwin/release/ufop-server src-tauri/target/aarch64-apple-darwin/release/ufop-server src-tauri/target/x86_64-apple-darwin/release/ufop-server
       run pnpm tauri build --target "$target"
+      notarize_dmg "$target"
       ;;
     *windows*)
       tauri_args=(tauri build --target "$target")

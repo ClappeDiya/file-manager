@@ -5717,7 +5717,7 @@ function StatusBarContent() {
   }, [activeConnId]);
   const quotaLabel = quota ? formatQuota(quota) : null;
 
-  const [appVersion, setAppVersion] = useState<string>("UFOP v0.1.0");
+  const [appVersion, setAppVersion] = useState<string>("UFOP v0.1.1");
   const [platformInfo, setPlatformInfo] = useState<{ os: string; arch: string; version: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [configEntries, setConfigEntries] = useState<Record<string, string>>({});

@@ -93,6 +93,10 @@ server=src-tauri/target/universal-apple-darwin/release/ufop-server
 expect_contains "universal build lipos ufop-server before Tauri bundles" "${out%%+ pnpm tauri build --target universal-apple-darwin*}" \
   "--bin ufop-server --target aarch64-apple-darwin" "--bin ufop-server --target x86_64-apple-darwin" "+ lipo -create -output $server "
 expect_contains "universal build still runs Tauri" "$out" "+ pnpm tauri build --target universal-apple-darwin"
+if [[ "$out" != *notarytool* ]]; then ok "no notarization without Apple credentials"; else bad "notarization without Apple credentials"; fi
+out="$(UFOP_RELEASE_HOST_OS=macos UFOP_RELEASE_HOST_ARCH=arm64 TAURI_SIGNING_PRIVATE_KEY=x APPLE_SIGNING_IDENTITY='Developer ID Application: T' APPLE_API_ISSUER=secret-issuer APPLE_API_KEY=secret-key APPLE_API_KEY_PATH=secret-path scripts/release-local.sh --version 9.8.7 --target universal-apple-darwin --dry-run --no-publish --no-cli 2>&1)"
+expect_contains "the DMG is notarized and stapled after Tauri builds it" "${out##*+ pnpm tauri build --target universal-apple-darwin}" "notarytool submit" "stapler staple"
+if [[ "$out" != *secret-* ]]; then ok "Apple credentials are not printed"; else bad "Apple credentials are printed"; fi
 out="$(UFOP_RELEASE_HOST_OS=windows TAURI_SIGNING_PRIVATE_KEY=x WINDOWS_SIGN_CERT_THUMBPRINT=AB scripts/release-local.sh --version 9.8.7 --dry-run --no-publish 2>&1)"
 expect_contains "windows dry run signs via signCommand" "$out" "signCommand" "sign.ps1 target/release-cli/x86_64-pc-windows-msvc/ufop.exe" "generate-manifest.sh --version 9.8.7"
 out="$(UFOP_RELEASE_HOST_OS=linux UFOP_RELEASE_HOST_ARCH=x86_64 TAURI_SIGNING_PRIVATE_KEY=x scripts/release-local.sh --version 9.8.7 --no-publish 2>&1)"

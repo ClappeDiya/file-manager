@@ -199,19 +199,19 @@ export default async function DownloadPage() {
       <section className="marketing-card max-w-3xl mb-6">
         <div className="flex items-center gap-3 mb-3">
           <ShieldAlert className="text-warning" size={20} />
-          <h2 className="font-semibold text-foreground">Windows and macOS will warn you</h2>
+          <h2 className="font-semibold text-foreground">Windows will warn you</h2>
         </div>
         <p className="text-sm text-foreground-secondary mb-3">
-          The Windows and macOS builds are not yet code-signed with certificates recognised by Microsoft or Apple, so
-          your computer cannot confirm who made them. Check the SHA-256 first, and only continue if it matches.
+          The Windows build is not yet code-signed with a certificate recognised by Microsoft, so your computer cannot
+          confirm who made it. Check the SHA-256 first, and only continue if it matches.
         </p>
         <ul className="list-disc pl-5 space-y-1 text-sm text-foreground-secondary">
           <li>
             <strong>Windows:</strong> when SmartScreen appears, choose <em>More info</em>, then <em>Run anyway</em>.
           </li>
           <li>
-            <strong>macOS:</strong> try to open the app once, then go to{' '}
-            <em>System Settings &gt; Privacy &amp; Security</em> and choose <em>Open Anyway</em>.
+            <strong>macOS:</strong> the app is signed with an Apple Developer ID and checked by Apple. The first time,
+            macOS asks whether to open an app downloaded from the internet; choose <em>Open</em>.
           </li>
         </ul>
       </section>

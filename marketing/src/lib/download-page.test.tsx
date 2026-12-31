@@ -142,13 +142,15 @@ it.each([
   expect([...titles].sort()).toEqual(['Linux', 'Windows', 'macOS']);
 });
 
-it('says the Windows and macOS builds are unsigned and names the Linux baseline', async () => {
+it('says only the Windows build is unsigned and names the Linux baseline', async () => {
   vi.stubGlobal('fetch', vi.fn());
   publish('0.1.0', ALL);
   const html = await render();
   expect(html).toContain('not yet code-signed');
   expect(html).toContain('Run anyway');
-  expect(html).toContain('Open Anyway');
+  expect(html).toContain('The Windows build is not yet code-signed');
+  expect(html).toContain('signed with an Apple Developer ID and checked by Apple');
+  expect(html).not.toContain('Open Anyway');
   expect(html).toContain('glibc 2.35+');
   expect(html).not.toContain('Every release is signed');
 });

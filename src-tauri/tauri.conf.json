@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/nicoh-at/tauri-schema/v2/tauri.conf.json.schema",
   "productName": "Unified File Operations Platform",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.ufop.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
