@@ -31,7 +31,7 @@ winget install UFOP.UnifiedFileOps
 # Download from https://filemanager.clappe.com/download
 ```
 
-The Windows and macOS installers are not yet code-signed with certificates recognised by Microsoft or Apple; check the SHA-256 shown on the download page before opening one.
+The macOS installer is signed with an Apple Developer ID and notarized by Apple. The Windows installers are not yet code-signed with a certificate recognised by Microsoft; check the SHA-256 shown on the download page before opening one.
 
 Command-line tools (`ufop`, `ufop-server`) with shell completions and man pages: `ufop-<version>-<target>.tar.gz`/`.zip` or `ufop_<version>_amd64.deb` on the [releases page](https://github.com/ClappeDiya/file-manager/releases); `ufop completions bash|zsh|fish|powershell|elvish` prints a completion script for manual installs.
 

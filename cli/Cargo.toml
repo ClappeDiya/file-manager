@@ -1,6 +1,6 @@
 [package]
 name = "ufop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Unified File Operations Platform - CLI"
 authors = ["UFOP Team"]
 license-file = "../LICENSE"

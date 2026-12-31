@@ -2,7 +2,7 @@
 // Regenerate: UPDATE_SDK=1 cargo test --lib sdk
 
 /** API version this client was generated from. */
-export const API_VERSION = "0.1.0";
+export const API_VERSION = "0.1.1";
 
 export type AclRule = { created_at?: string; id?: string; job_pattern?: string; managed?: boolean; permission?: Permission; principal?: string };
 

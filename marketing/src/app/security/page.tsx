@@ -72,8 +72,9 @@ export default function SecurityPage() {
       <section className="mt-16 max-w-3xl mx-auto text-sm text-foreground-secondary leading-relaxed space-y-4">
         <h2 className="text-xl font-bold text-foreground mb-3">Code signing &amp; updates</h2>
         <p>
-          The Windows and macOS installers are not yet code-signed with certificates recognised by Microsoft or
-          Apple; the download page explains the warning you will see. The Tauri auto-updater verifies an Ed25519 signature on every update before applying it; a tampered
+          The macOS installer is signed with an Apple Developer ID and notarized by Apple. The Windows installers are
+          not yet code-signed with a certificate recognised by Microsoft; the download page explains the warning you
+          will see. The Tauri auto-updater verifies an Ed25519 signature on every update before applying it; a tampered
           update is rejected, not installed.
         </p>
         <p>

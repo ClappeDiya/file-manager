@@ -155,7 +155,7 @@ export function DemoPage() {
           Demo Mode
         </span>
         <span className="text-[length:var(--font-size-xs)] text-[color:var(--color-text-tertiary)]">
-          UFOP v0.1.0
+          UFOP v0.1.1
         </span>
       </footer>
     </div>

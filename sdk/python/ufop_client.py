@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Union
 
-API_VERSION = "0.1.0"
+API_VERSION = "0.1.1"
 AclRule = Dict[str, Any]
 ApiToken = Dict[str, Any]
 BackupJob = Dict[str, Any]

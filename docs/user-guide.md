@@ -1,6 +1,6 @@
 # Unified File Operations Platform - User Guide
 
-Version 0.1.0
+Version 0.1.1
 
 ---
 
