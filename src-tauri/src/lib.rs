@@ -807,6 +807,7 @@ pub fn run() {
             fs_commands::pick_save_file,
             fs_commands::read_text_file_full,
             fs_commands::write_text_file_full,
+            fs_commands::save_transfer_report,
             // State management
             state_commands::save_workspace_state,
             state_commands::load_workspace_state,

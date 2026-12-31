@@ -15,10 +15,40 @@ import {
   useTransferWorkspace,
   type WorkspaceJob,
 } from "@/stores/transfer-workspace-store";
-import { transferSummary } from "@/lib/transfer-progress";
+import { canRetry, isFinished, transferSummary } from "@/lib/transfer-progress";
+import { TransferFileResults } from "@/components/transfer-file-results";
+import { formatEta } from "@/stores/operations-store";
 import { formatBytes } from "@/lib/format-bytes";
 import { errorText } from "@/lib/error-text";
 import { useFileManagerStore, paneLabel } from "@/stores/file-manager-store";
+
+const controls = [
+  {
+    command: "pause_transfer",
+    label: "Pause",
+    icon: Pause,
+    eligible: (job: WorkspaceJob) =>
+      !job.external && (job.status === "active" || job.status === "queued"),
+  },
+  {
+    command: "resume_transfer",
+    label: "Resume",
+    icon: Play,
+    eligible: (job: WorkspaceJob) => !job.external && job.status === "paused",
+  },
+  {
+    command: "cancel_transfer",
+    label: "Cancel",
+    icon: X,
+    eligible: (job: WorkspaceJob) => !isFinished(job.status),
+  },
+  {
+    command: "retry_transfer",
+    label: "Retry failed",
+    icon: RotateCcw,
+    eligible: canRetry,
+  },
+] as const;
 
 export function TransferWorkspace({
   jobs: allJobs,
@@ -34,66 +64,77 @@ export function TransferWorkspace({
   const select = useTransferWorkspace((s) => s.select);
   const session = sessions.find((s) => s.id === selectedId);
   const jobs = session?.jobs ?? allJobs;
+  const unsaved = useTransferWorkspace((s) => s.unsaved);
   const queueError =
     error ??
-    (jobs.some((j) => j.status_available === false)
-      ? "This transfer is no longer in the current queue. Last known results are shown; check the destination files before starting a new transfer."
+    (jobs.some((j) => j.status_available === false && !isFinished(j.status))
+      ? "This transfer is no longer in the current queue. Last known results are shown. Check the destination files before starting a new transfer."
       : null);
   const result = transferSummary(jobs);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{
+    scope: string;
+    message: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
-  const reportScope = selectedId ?? "queue";
+  const reportScope = session?.id ?? "queue";
   const details = detailsFor === reportScope;
+  const [saving, setSaving] = useState(false);
   const [report, setReport] = useState<{
     scope: string;
     message: string;
   } | null>(null);
   const hasWork = !!session || jobs.length > 0;
-  const emptyFolders = !!session && !jobs.length;
-  const done = result.settled || emptyFolders;
-  const hasNotes = jobs.some(
-    (j) => j.status === "completed" && j.error_message,
-  );
-  const status = !hasWork
-    ? "Ready for a transfer"
-    : queueError
-      ? "Status unavailable"
-      : result.failed
-        ? done
-          ? "Finished with failures"
-          : "Transfer needs attention"
-        : result.cancelled
-          ? done
-            ? "Transfer cancelled"
-            : "Some files cancelled"
-          : hasNotes
-            ? done
-              ? "Finished with warnings"
-              : "Transfer has warnings"
-            : done
-              ? "Transfer completed"
-              : result.percent === 100
-                ? "Finalizing transfer"
-                : jobs.some((j) => j.status === "conflict")
-                  ? "Waiting for a conflict decision"
-                  : jobs.some((j) => j.status === "paused") &&
-                      !jobs.some((j) => j.status === "active")
-                    ? "Transfer paused"
-                    : "Transfer in progress";
-  const action = async (command: string, jobIds: string[]) => {
+  const done = result.settled || (!!session && !jobs.length);
+  const active = !queueError && jobs.find((j) => j.status === "active");
+  const hasNotes = result.warnings > 0;
+  const status = () => {
+    if (queueError) return "Status unavailable";
+    if (!hasWork) return "Ready for a transfer";
+    if (result.mismatched) return "Checksum mismatch — check file results";
+    if (result.failed)
+      return done ? "Finished with failures" : "Transfer needs attention";
+    if (result.cancelled)
+      return done ? "Transfer cancelled" : "Some files cancelled";
+    if (hasNotes)
+      return done ? "Finished with warnings" : "Transfer has warnings";
+    if (done) return "Transfer completed";
+    if (jobs.some((j) => j.status === "conflict"))
+      return "Waiting for a conflict decision";
+    if (!active && jobs.some((j) => j.status === "paused"))
+      return "Transfer paused";
+    return result.percent === 100
+      ? "Finalizing transfer"
+      : "Transfer in progress";
+  };
+  const action = async (
+    command: (typeof controls)[number]["command"],
+    targets: WorkspaceJob[],
+  ) => {
     setBusy(true);
     setActionError(null);
+    let failures = 0;
+    let firstError = "";
     try {
-      for (const jobId of jobIds) {
-        const accepted = await tauriInvoke(command, { jobId });
-        if (accepted === false)
-          throw new Error(
-            "The retry limit has been reached. Start a new transfer after correcting the problem.",
-          );
+      for (const job of targets) {
+        try {
+          const accepted = await tauriInvoke<boolean | void>(command, {
+            jobId: job.id,
+          });
+          if (accepted === false)
+            throw new Error(
+              "The retry limit has been reached. Start a new transfer after correcting the problem.",
+            );
+        } catch (e) {
+          if (!failures) firstError = `${job.source_path} — ${errorText(e)}`;
+          failures++;
+        }
       }
-    } catch (e) {
-      setActionError(errorText(e));
+      if (failures)
+        setActionError({
+          scope: reportScope,
+          message: `${failures} of ${targets.length} requests failed. ${firstError}`,
+        });
     } finally {
       setBusy(false);
     }
@@ -112,6 +153,9 @@ export function TransferWorkspace({
     window.dispatchEvent(new CustomEvent("ufop:show-workspace"));
   };
   const saveReport = async () => {
+    const reportedAt = new Date().toISOString();
+    setSaving(true);
+    setReport(null);
     setActionError(null);
     try {
       const { pickSaveFile } = await import("@/lib/folder-picker");
@@ -121,24 +165,27 @@ export function TransferWorkspace({
         ["json"],
       );
       if (!path) return;
-      await tauriInvoke("write_text_file_full", {
+      await tauriInvoke<void>("save_transfer_report", {
         path,
         content: JSON.stringify(
           {
-            reportedAt: new Date().toISOString(),
+            reportedAt,
             scope: session ? "selected transfer" : "current queue",
-            statusFresh: !queueError,
+            statusFresh:
+              !queueError && jobs.every((j) => j.status_available !== false),
             session: session ?? null,
-            result,
+            result: queueError ? { ...result, speed: 0 } : result,
             jobs,
           },
           null,
-          2,
+          jobs.length > 500 ? undefined : 2,
         ),
       });
       setReport({ scope: reportScope, message: `Report saved to ${path}` });
     } catch (e) {
-      setActionError(errorText(e));
+      setActionError({ scope: reportScope, message: errorText(e) });
+    } finally {
+      setSaving(false);
     }
   };
   return (
@@ -148,7 +195,11 @@ export function TransferWorkspace({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          {result.failed || result.cancelled || hasNotes || queueError ? (
+          {result.failed ||
+          result.cancelled ||
+          result.mismatched ||
+          hasNotes ||
+          queueError ? (
             <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
           ) : done ? (
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -156,7 +207,7 @@ export function TransferWorkspace({
             <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
           )}
           <div role="status">
-            <h2 className="text-sm font-semibold">{status}</h2>
+            <h2 className="text-sm font-semibold">{status()}</h2>
           </div>
           {session && (
             <span className="text-xs text-[color:var(--color-text-secondary)] capitalize">
@@ -213,220 +264,179 @@ export function TransferWorkspace({
       )}
       {hasWork && (
         <>
-          <div className="flex justify-between flex-wrap gap-2 text-xs tabular-nums">
-            <span>
-              {result.completed} of {result.total} queued files completed
-              {session && session.movedCount > 0
-                ? ` · ${session.movedCount} items moved on the server`
-                : ""}
-              {emptyFolders
-                ? ` · ${session.foldersCreated} folders created`
-                : ""}
-            </span>
-            <span>
-              {emptyFolders
-                ? "Folders ready"
-                : result.percent === null
-                  ? "Calculating size…"
-                  : `${result.percent}% transferred`}
-              {result.speed > 0 && ` · ${formatBytes(result.speed)}/s`}
-            </span>
-          </div>
-          <div
-            role="progressbar"
-            aria-label="Bytes transferred"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={emptyFolders ? 100 : (result.percent ?? undefined)}
-            aria-valuetext={
-              result.percent === null
-                ? "Waiting for transfer size"
-                : `${result.percent}% of bytes transferred; ${result.completed} of ${result.total} files completed`
-            }
-            className="h-2 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]"
-          >
-            <div
-              className={`h-full rounded-full ${result.failed ? "bg-[var(--color-error)]" : "bg-[var(--color-primary)]"}`}
-              style={{
-                width: `${emptyFolders ? 100 : (result.percent ?? 0)}%`,
-              }}
-            />
-          </div>
+          {session &&
+            (session.movedCount > 0 || session.foldersCreated > 0) && (
+              <p className="text-xs">
+                {[
+                  session.movedCount > 0 &&
+                    `${session.movedCount} ${session.movedCount === 1 ? "item" : "items"} moved on the server`,
+                  session.foldersCreated > 0 &&
+                    `${session.foldersCreated} ${session.foldersCreated === 1 ? "folder" : "folders"} created`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            )}
+          {jobs.length > 0 && (
+            <>
+              <div className="flex justify-between flex-wrap gap-2 text-xs tabular-nums">
+                <span>
+                  {result.completed} of {result.total} queued files completed
+                </span>
+                {active && (
+                  <span className="truncate min-w-0" title={active.source_path}>
+                    Transferring {active.source_path.split(/[/\\]/).pop()}
+                    {!!active.eta_seconds &&
+                      active.eta_seconds > 0 &&
+                      ` · ${formatEta(active.eta_seconds)} remaining for this file`}
+                  </span>
+                )}
+                <span>
+                  {result.percent === null
+                    ? done || queueError
+                      ? "Size unavailable"
+                      : "Calculating size…"
+                    : `${result.percent}% transferred`}
+                  {!queueError &&
+                    result.speed > 0 &&
+                    ` · ${formatBytes(result.speed)}/s`}
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Bytes transferred"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={result.percent ?? undefined}
+                aria-valuetext={`${result.percent === null ? "Size unavailable" : result.percent + "% of bytes transferred"}. ${result.completed} of ${result.total} files completed`}
+                className="h-2 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]"
+              >
+                <div
+                  className={`h-full rounded-full ${result.failed || result.mismatched ? "bg-[var(--color-error)]" : "bg-[var(--color-primary)]"}`}
+                  style={{ width: `${result.percent ?? 0}%` }}
+                />
+              </div>
+            </>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <p>
-              {formatBytes(result.bytesDone)} / {formatBytes(result.bytesTotal)}
-              {done && result.total > 0 && (
-                <>
-                  {" "}
-                  · <strong>{result.successPercent}% file success</strong>
-                </>
-              )}{" "}
-              · {result.failed} failed · {result.cancelled} cancelled ·{" "}
-              {result.verified} checksum verified
-              {result.completed > result.verified &&
-                ` · ${result.completed - result.verified} completed without checksum evidence`}
-            </p>
+            {jobs.length > 0 && (
+              <p>
+                {result.percent !== null &&
+                  `${formatBytes(result.bytesDone)} / ${formatBytes(result.bytesTotal)} · `}
+                {done && (
+                  <>
+                    <strong>
+                      {result.successPercent}%{" "}
+                      {result.mismatched ? "files completed" : "file success"}
+                    </strong>
+                    {" · "}
+                  </>
+                )}
+                {result.failed} failed · {result.cancelled} cancelled ·{" "}
+                {result.verified} checksum verified
+                {result.mismatched > 0 &&
+                  ` · ${result.mismatched} checksum mismatch`}
+                {result.completed > result.verified + result.mismatched &&
+                  ` · ${result.completed - result.verified - result.mismatched} completed without checksum evidence`}
+              </p>
+            )}
             <div className="flex flex-wrap gap-1">
-              {jobs.some(
-                (j) =>
-                  !j.external &&
-                  j.status_available !== false &&
-                  (j.status === "active" || j.status === "queued"),
-              ) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() =>
-                    action(
-                      "pause_transfer",
-                      jobs
-                        .filter(
-                          (j) =>
-                            !j.external &&
-                            j.status_available !== false &&
-                            ["active", "queued"].includes(j.status),
-                        )
-                        .map((j) => j.id),
+              {!error &&
+                controls.map(({ command, label, eligible, icon: Icon }) => {
+                  const available = (job: WorkspaceJob) =>
+                    job.status_available !== false && eligible(job);
+                  return (
+                    jobs.some(available) && (
+                      <Button
+                        key={command}
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => action(command, jobs.filter(available))}
+                      >
+                        <Icon className="h-3 w-3 mr-1" />
+                        {label}
+                      </Button>
                     )
-                  }
-                >
-                  <Pause className="h-3 w-3 mr-1" />
-                  Pause
-                </Button>
-              )}
-              {jobs.some(
-                (j) => j.status === "paused" && j.status_available !== false,
-              ) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() =>
-                    action(
-                      "resume_transfer",
-                      jobs
-                        .filter(
-                          (j) =>
-                            j.status === "paused" &&
-                            j.status_available !== false,
-                        )
-                        .map((j) => j.id),
-                    )
-                  }
-                >
-                  <Play className="h-3 w-3 mr-1" />
-                  Resume
-                </Button>
-              )}
-              {!done &&
+                  );
+                })}
+              {!error &&
                 jobs.some(
                   (j) =>
-                    j.status_available !== false &&
-                    !["completed", "failed", "cancelled"].includes(j.status),
+                    j.status === "conflict" && j.status_available !== false,
                 ) && (
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={busy}
-                    onClick={() =>
-                      action(
-                        "cancel_transfer",
-                        jobs
-                          .filter(
-                            (j) =>
-                              j.status_available !== false &&
-                              !["completed", "failed", "cancelled"].includes(
-                                j.status,
-                              ),
-                          )
-                          .map((j) => j.id),
-                      )
-                    }
+                    onClick={() => {
+                      window.dispatchEvent(
+                        new CustomEvent("ufop:show-workspace"),
+                      );
+                      setTimeout(
+                        () =>
+                          window.dispatchEvent(
+                            new CustomEvent("ufop:open-transfer-queue"),
+                          ),
+                        0,
+                      );
+                    }}
                   >
-                    <X className="h-3 w-3 mr-1" />
-                    Cancel
+                    Resolve conflicts
                   </Button>
                 )}
-              {jobs.some((j) => j.status === "failed" && !j.external) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() =>
-                    action(
-                      "retry_transfer",
-                      jobs
-                        .filter((j) => j.status === "failed" && !j.external)
-                        .map((j) => j.id),
-                    )
-                  }
-                >
-                  <RotateCcw className="h-3 w-3 mr-1" />
-                  Retry failed
-                </Button>
-              )}
-              {jobs.some(
-                (j) => j.status === "conflict" && j.status_available !== false,
-              ) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    window.dispatchEvent(
-                      new CustomEvent("ufop:show-workspace"),
-                    );
-                    setTimeout(
-                      () =>
-                        window.dispatchEvent(
-                          new CustomEvent("ufop:open-transfer-queue"),
-                        ),
-                      0,
-                    );
-                  }}
-                >
-                  Resolve conflicts
-                </Button>
-              )}
               {session && (
                 <Button size="sm" variant="ghost" onClick={openFolders}>
                   <FolderOpen className="h-3 w-3 mr-1" />
                   Show folders
                 </Button>
               )}
+              {jobs.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={details}
+                  aria-controls="transfer-file-results"
+                  onClick={() => setDetailsFor(details ? null : reportScope)}
+                >
+                  {details ? "Hide files" : "File results"}
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
-                aria-expanded={details}
-                aria-controls="transfer-file-results"
-                onClick={() => setDetailsFor(details ? null : reportScope)}
+                disabled={saving}
+                onClick={saveReport}
               >
-                {details ? "Hide files" : "File results"}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={saveReport}>
                 Save report
               </Button>
             </div>
           </div>
-          {details && (
-            <ul
-              id="transfer-file-results"
-              aria-label="Individual file results"
-              className="text-xs space-y-2"
-            >
-              {jobs.map((j) => (
-                <li key={j.id} className="break-all">
-                  <strong>{j.status}</strong> · {j.source_path} → {j.dest_path}
-                  {j.error_message && <p>{j.error_message}</p>}
-                </li>
-              ))}
-            </ul>
+          {details && jobs.length > 0 && (
+            <TransferFileResults
+              key={reportScope}
+              jobs={jobs}
+              busy={busy}
+              onRetry={
+                error ? undefined : (job) => action("retry_transfer", [job])
+              }
+            />
           )}
         </>
       )}
-      {(queueError || actionError) && (
-        <p role="alert" className="text-xs text-[color:var(--color-error)]">
-          {actionError || queueError}
+      {unsaved && (
+        <p className="text-xs" role="alert">
+          Transfer history could not be saved locally. Use Save report before
+          closing.
+        </p>
+      )}
+      {(queueError || actionError?.scope === reportScope) && (
+        <p
+          role="alert"
+          className="break-all text-xs text-[color:var(--color-error)]"
+        >
+          {actionError?.scope === reportScope
+            ? actionError.message
+            : queueError}
         </p>
       )}
       {report?.scope === reportScope && (

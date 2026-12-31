@@ -62,10 +62,10 @@ echo "[1/5] Building + pushing image..."
 echo ""
 echo "[2/5] Preparing remote directory ${REMOTE_DIR}..."
 if [[ -n "$VPS_SUDO_PASSWORD" ]]; then
-    "${SSH_BASE[@]}" "echo '$VPS_SUDO_PASSWORD' | sudo -S mkdir -p ${REMOTE_DIR}/releases-proxy && \
+    "${SSH_BASE[@]}" "echo '$VPS_SUDO_PASSWORD' | sudo -S mkdir -p ${REMOTE_DIR}/releases-proxy ${REMOTE_DIR}/downloads && \
         echo '$VPS_SUDO_PASSWORD' | sudo -S chown -R ${VPS_USER}:${VPS_USER} ${REMOTE_DIR}"
 else
-    "${SSH_BASE[@]}" "mkdir -p ${REMOTE_DIR}/releases-proxy"
+    "${SSH_BASE[@]}" "mkdir -p ${REMOTE_DIR}/releases-proxy ${REMOTE_DIR}/downloads"
 fi
 
 # --- 3. Sync compose + NGINX config ---------------------------------------------

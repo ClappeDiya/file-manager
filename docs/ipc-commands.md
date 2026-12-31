@@ -432,13 +432,14 @@ macro; if you add a new one here, register it there too.
 - `fleet_agent_sync_now`
 - `fleet_agent_unregister`
 
-## `fs_commands` (6 commands)
+## `fs_commands` (7 commands)
 
 - `list_directory`
 - `pick_files`
 - `pick_folder`
 - `pick_save_file`
 - `read_text_file_full`
+- `save_transfer_report`
 - `write_text_file_full`
 
 ## `gpg_commands` (10 commands)
@@ -498,6 +499,10 @@ macro; if you add a new one here, register it there too.
 ## `lineage_commands` (1 command)
 
 - `get_file_lineage`
+
+## `local_transfer_commands` (1 command)
+
+- `enqueue_local_transfer`
 
 ## `log_commands` (14 commands)
 
@@ -886,4 +891,4 @@ macro; if you add a new one here, register it there too.
 
 ---
 
-**Surface:** 688 commands across 61 modules.
+**Surface:** 690 commands across 62 modules.

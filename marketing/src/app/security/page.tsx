@@ -72,13 +72,13 @@ export default function SecurityPage() {
       <section className="mt-16 max-w-3xl mx-auto text-sm text-foreground-secondary leading-relaxed space-y-4">
         <h2 className="text-xl font-bold text-foreground mb-3">Code signing &amp; updates</h2>
         <p>
-          Check the download page for available installers and the signing information attached to each release.
-          The Tauri auto-updater verifies an Ed25519 signature on every update before applying it; a tampered
+          The Windows and macOS installers are not yet code-signed with certificates recognised by Microsoft or
+          Apple; the download page explains the warning you will see. The Tauri auto-updater verifies an Ed25519 signature on every update before applying it; a tampered
           update is rejected, not installed.
         </p>
         <p>
-          Linux .AppImage and .deb / .rpm packages include detached signatures published alongside each release on
-          GitHub. SHA-256 checksums are published for every artifact.
+          The download page lists a SHA-256 checksum for each installer hosted on this site. Compare it with your
+          downloaded file before opening it.
         </p>
 
         <h2 className="text-xl font-bold text-foreground mt-8 mb-3">Source-available</h2>

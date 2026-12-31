@@ -152,6 +152,20 @@ Confirm the draft contains the complete signed asset set before publishing it. U
 
 The desktop client checks `/api/updates/latest` on the marketing site. The route returns HTTP 204 when GitHub has no published stable release, redirects to the tagged `latest.json` when the asset exists, and returns HTTP 503 when the provider or the expected manifest is unavailable. Verify both the route and the signed download before promoting a release.
 
+### Website downloads
+
+filemanager.clappe.com/download serves the installers from `/opt/filemanager/downloads` on the VPS (`scripts/deploy-marketing.sh` creates the folder; a published version is picked up without a deploy). Put the nine installers `FileManager-<version>-{universal.dmg,x64-setup.exe,x64.msi,{amd64,arm64}.{AppImage,deb,rpm}}` in one folder, optionally with their `.sig` files and a `SHA256SUMS` + `SHA256SUMS.minisig` made for that folder (`scripts/release-checksums.sh`). Other files are refused.
+
+```bash
+./scripts/publish-downloads.sh --dir "$DOWNLOAD_STAGE" --version "$VERSION" --dry-run
+./scripts/publish-downloads.sh --dir "$DOWNLOAD_STAGE" --version "$VERSION"   # run again to resume a dropped upload
+```
+
+A published version cannot be changed; publish a new version instead. Publishing an older, identical folder again points `downloads.json` back at it. Old version folders are kept, so remove them by hand when disk space requires it.
+
+- [ ] Each button on /download downloads a file whose SHA-256 matches the page
+- [ ] `curl -I -H 'Range: bytes=0-0' https://filemanager.clappe.com/downloads/v<version>/<file>` returns 206
+
 ### Windows signing and winget
 
 - Configure `WINDOWS_SIGN_CERT_THUMBPRINT` for the Windows certificate store or `WINDOWS_SIGN_CERT_FILE` and `WINDOWS_SIGN_CERT_PASSWORD` for a `.pfx`. `WINDOWS_SIGN_TIMESTAMP_URL` defaults to DigiCert. Tauri signs the app, MSI, and NSIS installer before creating the updater signatures. Windows uses `packaging/windows/sign.ps1` with `signtool` and cross builds use `packaging/windows/sign.sh` with `osslsigncode`. The same signing command also signs `ufop.exe` and `ufop-server.exe`.

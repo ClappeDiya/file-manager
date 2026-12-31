@@ -1,6 +1,6 @@
 export const FILEMANAGER_REPO = 'ClappeDiya/file-manager';
 
-export type ReleaseAsset = { name: string; browser_download_url: string };
+export type ReleaseAsset = { name: string; browser_download_url: string; size?: number };
 
 type LatestRelease =
   | { status: 'published'; assets: ReleaseAsset[] }
@@ -20,7 +20,7 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     const assets = release.assets.filter((asset): asset is ReleaseAsset =>
       typeof asset?.name === 'string' && typeof asset.browser_download_url === 'string' &&
       asset.browser_download_url.startsWith(`https://github.com/${FILEMANAGER_REPO}/releases/download/`),
-    );
+    ).map((asset) => ({ ...asset, size: typeof asset.size === 'number' && asset.size > 0 ? asset.size : undefined }));
     return { status: 'published', assets };
   } catch {
     return { status: 'unavailable' };

@@ -199,32 +199,73 @@ pub async fn write_text_file_full_impl(
             TEXT_EDITOR_MAX_BYTES
         )));
     }
+    save_text_atomic(path, content, ledger).await
+}
+
+/// A transfer report can cover up to 100,000 files. Keep the editor's
+/// smaller limit for interactive documents and bound report writes separately.
+#[tauri::command]
+pub async fn save_transfer_report(
+    path: String,
+    content: String,
+    ledger: tauri::State<'_, OperationLedger>,
+) -> Result<(), AppError> {
+    let paths = [path.clone()];
+    let outcome = save_transfer_report_impl(path, content, &ledger).await;
+    with_fs_failure_record(&ledger, "edit_text", &paths, outcome).await
+}
+
+async fn save_transfer_report_impl(
+    path: String,
+    content: String,
+    ledger: &OperationLedger,
+) -> Result<(), AppError> {
+    if !std::path::Path::new(&path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return Err(AppError::validation(
+            "Save the transfer report as a .json file.",
+        ));
+    }
+    if content.len() > 256 * 1024 * 1024 {
+        return Err(AppError::validation(
+            "Report exceeds 256 MiB. Select a smaller transfer to export.",
+        ));
+    }
+    save_text_atomic(path, content, ledger).await
+}
+
+async fn save_text_atomic(
+    path: String,
+    content: String,
+    ledger: &OperationLedger,
+) -> Result<(), AppError> {
     let path_for_rename = path.clone();
     tokio::task::spawn_blocking(move || -> Result<(), AppError> {
         let p = std::path::Path::new(&path_for_rename);
         let parent = p.parent().ok_or_else(|| {
             AppError::validation("Invalid file path: no parent directory".to_string())
         })?;
-        let file_name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".to_string());
-        let tmp_path = parent.join(format!(".{}.{}.tmp", file_name, std::process::id()));
-        std::fs::write(&tmp_path, content.as_bytes()).map_err(|e| {
+        use std::io::Write;
+        // Each save owns a unique sibling. Dropping it cleans up failed writes.
+        let write_error = |e: std::io::Error| {
             AppError::file_op(
                 format!("Cannot write temp file: {e}"),
                 "Check disk space and directory write permissions.",
             )
-        })?;
-        if let Err(e) = std::fs::rename(&tmp_path, p) {
-            // Best-effort cleanup so we don't leave a stray .tmp file
-            // on failure. The original file is still untouched.
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(AppError::file_op(
-                format!("Cannot replace file atomically: {e}"),
+        };
+        // Use normal file creation permissions, just like an editor save.
+        let mut tmp = tempfile::Builder::new()
+            .make_in(parent, |path| std::fs::File::create_new(path))
+            .map_err(write_error)?;
+        tmp.write_all(content.as_bytes()).map_err(write_error)?;
+        tmp.persist(p).map_err(|e| {
+            AppError::file_op(
+                format!("Cannot replace file atomically: {}", e.error),
                 "The original file is unchanged; check permissions on the destination.",
-            ));
-        }
+            )
+        })?;
         Ok(())
     })
     .await
@@ -238,4 +279,60 @@ pub async fn write_text_file_full_impl(
     let correlation_id = uuid::Uuid::new_v4().to_string();
     record_fs_ok(ledger, "edit_text", &[], &[path], &correlation_id).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Repository;
+
+    #[tokio::test]
+    async fn transfer_review_save_preserves_unrelated_sibling_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transfer.json");
+        let sibling = dir
+            .path()
+            .join(format!(".transfer.json.{}.tmp", std::process::id()));
+        std::fs::write(&sibling, "existing").unwrap();
+        let repo = Repository::open_in_memory().await.unwrap();
+        let ledger = OperationLedger::new(repo.pool().clone());
+        save_transfer_report_impl(path.to_string_lossy().into_owned(), "{}".into(), &ledger)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+        assert_eq!(std::fs::read_to_string(sibling).unwrap(), "existing");
+    }
+
+    #[tokio::test]
+    async fn transfer_report_can_exceed_the_editor_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("transfer.json")
+            .to_string_lossy()
+            .to_string();
+        let repo = Repository::open_in_memory().await.unwrap();
+        let ledger = OperationLedger::new(repo.pool().clone());
+        let content = format!(
+            r#"{{"jobs":[{}]}}"#,
+            r#"{"status":"completed"},"#.repeat(50_000).trim_end_matches(',')
+        );
+        assert!(content.len() as u64 > TEXT_EDITOR_MAX_BYTES);
+        assert!(
+            write_text_file_full_impl(path.clone(), content.clone(), &ledger)
+                .await
+                .is_err()
+        );
+        assert!(!std::path::Path::new(&path).exists());
+        assert!(
+            save_transfer_report_impl(format!("{path}.txt"), content.clone(), &ledger)
+                .await
+                .is_err()
+        );
+        save_transfer_report_impl(path.clone(), content.clone(), &ledger)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+        assert_eq!(ledger.recent(10).await.unwrap().len(), 1);
+    }
 }

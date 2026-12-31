@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import { isBackendAvailable, tauriInvoke } from "@/hooks/use-tauri";
 import { useFileManagerStore, paneLabel } from "@/stores/file-manager-store";
 import { resolveItems, transferItems } from "@/lib/location-provider";
@@ -35,15 +35,51 @@ export interface TransferSession {
   createdAt: string;
 }
 interface TransferWorkspaceState {
+  unsaved: boolean;
   sessions: TransferSession[];
   selectedId: string | null;
   select: (id: string | null) => void;
   add: (session: TransferSession) => void;
   updateJobs: (jobs: WorkspaceJob[]) => void;
 }
-export const useTransferWorkspace = create<TransferWorkspaceState>()(
-  persist(
+type SavedWorkspace = Pick<TransferWorkspaceState, "sessions" | "selectedId">;
+
+// Compare the whole flat IPC record, including fields used only in JSON reports.
+function reconcileJob(saved: WorkspaceJob, current?: WorkspaceJob) {
+  if (!current) {
+    if (
+      saved.status === "completed" ||
+      saved.status === "cancelled" ||
+      saved.status_available === false
+    )
+      return saved;
+    return { ...saved, status_available: false };
+  }
+  if (saved.status_available === true) {
+    let changed = false;
+    for (const key in current) {
+      const field = key as keyof WorkspaceJob;
+      if (current[field] !== saved[field]) {
+        changed = true;
+        break;
+      }
+    }
+    if (
+      !changed &&
+      Object.keys(saved).length === Object.keys(current).length + 1
+    )
+      return saved;
+  }
+  return { ...current, status_available: true };
+}
+
+export const useTransferWorkspace = create<TransferWorkspaceState>()<
+  [["zustand/persist", SavedWorkspace]]
+>((setLocal, get, api) => {
+  const storage = createJSONStorage<SavedWorkspace>(() => localStorage);
+  return persist<TransferWorkspaceState, [], [], SavedWorkspace>(
     (set) => ({
+      unsaved: false,
       sessions: [],
       selectedId: null,
       select: (selectedId) => set({ selectedId }),
@@ -52,26 +88,61 @@ export const useTransferWorkspace = create<TransferWorkspaceState>()(
           sessions: [session, ...s.sessions].slice(0, 50),
           selectedId: session.id,
         })),
-      updateJobs: (jobs) =>
-        set((s) => {
-          const byId = new Map(jobs.map((job) => [job.id, job]));
-          return {
-            sessions: s.sessions.map((session) => ({
-              ...session,
-              jobs: session.jobs.map((job) => {
-                const current = byId.get(job.id);
-                if (current) return { ...current, status_available: true };
-                return ["completed", "failed", "cancelled"].includes(job.status)
-                  ? job
-                  : { ...job, status_available: false };
-              }),
-            })),
-          };
-        }),
+      updateJobs: (jobs) => {
+        const previous = get().sessions;
+        if (!previous.length) return;
+        const byId = new Map(jobs.map((job) => [job.id, job]));
+        const sessions = previous.map((session) => {
+          let updated: WorkspaceJob[] | undefined;
+          session.jobs.forEach((job, index) => {
+            const next = reconcileJob(job, byId.get(job.id));
+            if (next !== job) {
+              updated ??= session.jobs.slice();
+              updated[index] = next;
+            }
+          });
+          return updated ? { ...session, jobs: updated } : session;
+        });
+        // Zustand persist writes even when a setter returns the previous state.
+        if (sessions.some((session, i) => session !== previous[i]))
+          set({ sessions });
+      },
     }),
-    { name: "ufop-transfer-workspace", version: 1 },
-  ),
-);
+    {
+      name: "ufop-transfer-workspace",
+      version: 1,
+      partialize: ({ sessions, selectedId }) => ({ sessions, selectedId }),
+      // A saved job id is not evidence that the new process owns the job.
+      merge: (saved, state) => {
+        const history = saved as SavedWorkspace | undefined;
+        if (!history) return state;
+        return {
+          ...state,
+          selectedId: history.selectedId,
+          sessions: history.sessions.map((session) => ({
+            ...session,
+            jobs: session.jobs.map((job) => reconcileJob(job)),
+          })),
+        };
+      },
+      storage: {
+        getItem: (name) => storage?.getItem(name) ?? null,
+        removeItem: (name) => storage?.removeItem(name),
+        setItem: (name, value) => {
+          // Enqueue has succeeded. A full history cache must never turn it
+          // into a failed copy or stop live updates. Keep the last good save.
+          let unsaved = !storage;
+          try {
+            storage?.setItem(name, value);
+          } catch {
+            unsaved = true;
+          }
+          if (get().unsaved !== unsaved) setLocal({ unsaved });
+        },
+      },
+    },
+  )(setLocal, get, api);
+});
 
 /** Accept a real queue identity, then hand off to the visible workspace.
  * Local jobs always run through the chunked, checksum-verified engine. */
