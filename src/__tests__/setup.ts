@@ -1,4 +1,8 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
+
+// The default 1 s wait failed multi-step screens when the machine was busy (a release build beside the tests).
+configure({ asyncUtilTimeout: 5000 });
 
 // Mock ResizeObserver for virtualized grid tests
 class ResizeObserverMock {
